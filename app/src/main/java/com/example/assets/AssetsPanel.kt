@@ -56,14 +56,16 @@ import com.example.database.AssetEntity
 import com.example.filemanager.BitmapMemoryCache
 import com.example.filemanager.StudioFileManager
 import com.example.ui.theme.AccentCyan
+import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.AccentRose
-import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.AccentVioletBright
 import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.StudioBuiltInFonts
 import com.example.ui.theme.SurfaceChip
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.resolveFontFamily
 import kotlinx.coroutines.launch
 
 @Composable
@@ -149,10 +151,14 @@ fun AssetsPanel(
                         )
                     )
                     onToast("Loaded font: ${res.name}")
+                } else {
+                    onToast("Invalid font file. Please choose a .ttf or .otf file.")
                 }
             }
         }
     }
+    val fontVersion by StudioFileManager.fontVersion
+    val liveCustomFontNames = remember(fontVersion) { StudioFileManager.listCustomFontNames() }
 
     Column(modifier = modifier.fillMaxSize().padding(14.dp)) {
         Row(
@@ -315,30 +321,58 @@ fun AssetsPanel(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    item { SectionHeader("Bundled Studio Fonts") }
-                    items(listOf("Space Grotesk", "Inter", "JetBrains Mono", "Serif")) { f ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(SurfaceChip.copy(alpha = 0.55f)).padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(f, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                            Text("Bundled", style = MaterialTheme.typography.labelSmall, color = AccentVioletBright)
-                        }
-                    }
-                    val customFonts = assets.filter { it.kind == "FONT" }
-                    if (customFonts.isNotEmpty()) {
-                        item { SectionHeader("Imported Custom Fonts") }
-                        items(customFonts, key = { it.id }) { cf ->
+                    if (liveCustomFontNames.isNotEmpty()) {
+                        item { SectionHeader("Imported Custom Fonts (${liveCustomFontNames.size})") }
+                        items(liveCustomFontNames, key = { "cf_$it" }) { fontName ->
+                            val matchingEntity = assets.firstOrNull { it.kind == "FONT" && it.name.equals(fontName, ignoreCase = true) }
                             Row(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(SurfaceChip.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(AccentEmerald.copy(alpha = 0.1f))
+                                    .border(1.dp, AccentEmerald.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(cf.name, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                                IconButton(onClick = { onDeleteAssetRecord(cf.id) }) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        fontName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontFamily = resolveFontFamily(fontName) { StudioFileManager.getCustomFontFamily(it) },
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        "Aa Bb 123 · Custom",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = resolveFontFamily(fontName) { StudioFileManager.getCustomFontFamily(it) },
+                                        color = TextMuted
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    StudioFileManager.deleteCustomFont(context, fontName)
+                                    matchingEntity?.let { onDeleteAssetRecord(it.id) }
+                                    onToast("Deleted font: $fontName")
+                                }) {
                                     Icon(Icons.Default.Delete, "Delete font", tint = AccentRose, modifier = Modifier.size(16.dp))
                                 }
                             }
+                        }
+                    }
+                    item { SectionHeader("Bundled Studio Fonts (${StudioBuiltInFonts.size})") }
+                    items(StudioBuiltInFonts) { f ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(SurfaceChip.copy(alpha = 0.55f)).padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                f,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = resolveFontFamily(f),
+                                color = TextPrimary
+                            )
+                            Text("Bundled", style = MaterialTheme.typography.labelSmall, color = AccentVioletBright)
                         }
                     }
                 }

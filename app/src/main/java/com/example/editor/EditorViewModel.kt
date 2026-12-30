@@ -5,17 +5,22 @@ import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiStudioRepository
+import com.example.ai.DynamicAiStudioRepository
+import com.example.ai.PlaceholderAiStudioRepository
 import com.example.canvas.SmartGuideLine
 import com.example.canvas.computeSmartGuides
 import com.example.codegenerator.GeneratedFile
 import com.example.core.layout.AutoLayoutEngine
 import com.example.core.model.CodeFormat
 import com.example.core.model.ColorToken
+import com.example.core.model.CommentPin
 import com.example.core.model.ComponentDef
 import com.example.core.model.CornerRadius
 import com.example.core.model.DesignDocument
 import com.example.core.model.DesignNode
 import com.example.core.model.DesignPage
+import com.example.core.model.VersionSnapshot
 import com.example.core.model.EditorTool
 import com.example.core.model.ExportImageFormat
 import com.example.core.model.FillStyle
@@ -33,6 +38,7 @@ import com.example.database.AssetEntity
 import com.example.database.ProjectEntity
 import com.example.database.StudioRepository
 import com.example.export.ExportEngine
+import com.example.filemanager.BitmapMemoryCache
 import com.example.filemanager.EditorPreferences
 import com.example.filemanager.EditorPreferencesManager
 import com.example.filemanager.StudioFileManager
@@ -51,9 +57,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
-enum class AppScreen { PROJECTS, EDITOR, CODE_PREVIEW, PROTOTYPE }
+enum class AppScreen { PROJECTS, SETTINGS, EDITOR, CODE_PREVIEW, PROTOTYPE }
 
-enum class StudioDrawer { NONE, LAYERS, PROPERTIES, COMPONENTS, ASSETS, EXPORT }
+enum class StudioDrawer { NONE, LAYERS, PROPERTIES, COMPONENTS, ASSETS, AI, REVIEW, EXPORT }
 
 data class EditorUiState(
     val screen: AppScreen = AppScreen.PROJECTS,
@@ -66,13 +72,21 @@ data class EditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val saveStatus: String = "Saved",
-    val inlineTextTargetId: String? = null
+    val inlineTextTargetId: String? = null,
+    val devModeEnabled: Boolean = false,
+    val showComments: Boolean = true,
+    val focusMode: Boolean = false
 )
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = StudioRepository.getInstance(application)
     private val prefsManager = EditorPreferencesManager(application)
+
+    val aiRepository: AiStudioRepository = DynamicAiStudioRepository(
+        prefsProvider = { preferences.value },
+        fallback = PlaceholderAiStudioRepository()
+    )
 
     val projects: StateFlow<List<ProjectEntity>> = repo.allProjects
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -141,11 +155,55 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleSnap() = viewModelScope.launch { prefsManager.setSnapToGrid(!preferences.value.snapToGrid) }
     fun toggleRulers() = viewModelScope.launch { prefsManager.setShowRulers(!preferences.value.showRulers) }
     fun toggleSmartGuides() = viewModelScope.launch { prefsManager.setShowSmartGuides(!preferences.value.showSmartGuides) }
+    fun toggleFrameLabels() = viewModelScope.launch { prefsManager.setShowFrameLabels(!preferences.value.showFrameLabels) }
+    fun toggleAutoSave() = viewModelScope.launch { prefsManager.setAutoSaveEnabled(!preferences.value.autoSaveEnabled) }
+    fun setGridSize(size: Int) = viewModelScope.launch { prefsManager.setGridSize(size) }
+    fun setGridStyle(style: String) = viewModelScope.launch { prefsManager.setGridStyle(style) }
+    fun setCanvasBgHex(hex: String) = viewModelScope.launch { prefsManager.setCanvasBgHex(hex) }
+    fun setAppTheme(themeId: String) = viewModelScope.launch { prefsManager.setAppTheme(themeId) }
+    fun setDefaultExport(fmt: String, scale: Int) = viewModelScope.launch { prefsManager.setDefaultExport(fmt, scale) }
+    fun saveAiConfig(
+        mode: String,
+        providerPreset: String,
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        useTemperature: Boolean,
+        temperature: Float,
+        useMaxTokens: Boolean,
+        maxTokens: Int,
+        systemPrompt: String
+    ) = viewModelScope.launch {
+        prefsManager.saveAiConfig(
+            mode,
+            providerPreset,
+            baseUrl,
+            apiKey,
+            model,
+            useTemperature,
+            temperature,
+            useMaxTokens,
+            maxTokens,
+            systemPrompt
+        )
+    }
+    fun saveFetchedModels(models: List<String>) = viewModelScope.launch { prefsManager.saveFetchedModels(models) }
+    fun clearBitmapCache() {
+        BitmapMemoryCache.clear()
+        emitToast("Image cache cleared")
+    }
+    fun resetAllPreferences() = viewModelScope.launch {
+        prefsManager.resetAllDefaults()
+        emitToast("Settings reset to defaults")
+    }
+    fun toggleDevMode() { _uiState.value = _uiState.value.copy(devModeEnabled = !_uiState.value.devModeEnabled) }
+    fun toggleComments() { _uiState.value = _uiState.value.copy(showComments = !_uiState.value.showComments) }
+    fun toggleFocusMode() { _uiState.value = _uiState.value.copy(focusMode = !_uiState.value.focusMode) }
 
     // ---- Project Management ----
-    fun createFromTemplate(templateId: String) {
+    fun createFromTemplate(templateId: String, customName: String? = null) {
         viewModelScope.launch {
-            val doc = ProjectTemplates.create(templateId)
+            val doc = ProjectTemplates.create(templateId, customName)
             repo.saveDocument(doc)
             generateAndSaveThumbnail(doc)
             undoStack.clear()
@@ -154,6 +212,36 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 screen = AppScreen.EDITOR,
                 document = doc,
                 selectedIds = setOfNotNull(doc.activePage.rootIds.firstOrNull()),
+                saveStatus = "Saved"
+            )
+            prefsManager.setLastProjectId(doc.id)
+        }
+    }
+
+    fun createCustomCanvas(
+        name: String,
+        width: Float,
+        height: Float,
+        cornerRadius: Float,
+        bgHex: String
+    ) {
+        viewModelScope.launch {
+            val doc = ProjectTemplates.createCustomCanvas(name, width, height, cornerRadius, bgHex)
+            repo.saveDocument(doc)
+            generateAndSaveThumbnail(doc)
+            undoStack.clear()
+            redoStack.clear()
+            val fitZoom = when {
+                maxOf(width, height) >= 1400f -> 0.42f
+                maxOf(width, height) >= 1000f -> 0.56f
+                else -> 0.72f
+            }
+            _uiState.value = EditorUiState(
+                screen = AppScreen.EDITOR,
+                document = doc,
+                selectedIds = setOfNotNull(doc.activePage.rootIds.firstOrNull()),
+                zoom = fitZoom,
+                pan = Offset(48f, 110f),
                 saveStatus = "Saved"
             )
             prefsManager.setLastProjectId(doc.id)
@@ -232,6 +320,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun scheduleAutoSave() {
         _uiState.value = _uiState.value.copy(saveStatus = "Unsaved")
+        if (!preferences.value.autoSaveEnabled) return
         autoSaveJob?.cancel()
         autoSaveJob = viewModelScope.launch {
             delay(850)
@@ -411,7 +500,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val updated = doc.updateActivePage { page ->
             val old = page.nodes[nodeId] ?: return@updateActivePage page
             val map = page.nodes.toMutableMap()
-            val resized = old.copy(x = newX, y = newY, width = newW.coerceAtLeast(16f), height = newH.coerceAtLeast(8f))
+            var targetW = newW.coerceAtLeast(16f)
+            var targetH = newH.coerceAtLeast(8f)
+            if (old.aspectLocked && old.width > 0f && old.height > 0f) {
+                val ratio = old.width / old.height
+                val dw = kotlin.math.abs(targetW - old.width)
+                val dh = kotlin.math.abs(targetH - old.height)
+                if (dh > dw) {
+                    targetW = (targetH * ratio).coerceAtLeast(16f)
+                } else {
+                    targetH = (targetW / ratio).coerceAtLeast(8f)
+                }
+            }
+            val resized = old.copy(x = newX, y = newY, width = targetW, height = targetH)
             map[nodeId] = resized
             AutoLayoutEngine.applyConstraintsOnResize(old, resized, map)
             AutoLayoutEngine.reflowPage(page.copy(nodes = map))
@@ -507,7 +608,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     if (worldY != null) (worldY - targetFrame.y).coerceIn(0f, targetFrame.height - 40f) else 120f + (targetFrame.childrenIds.size * 18f) % 280f
                 } else worldY ?: 80f
 
-                val node = defaultNodeForType(id, type, targetFrame?.id, localX, localY, imageKey, iconName, svgPath)
+                val node = defaultNodeForType(id, type, targetFrame, localX, localY, imageKey, iconName, svgPath)
                 map[id] = node
                 if (targetFrame != null) {
                     map[targetFrame.id] = targetFrame.copy(childrenIds = targetFrame.childrenIds + id)
@@ -562,6 +663,64 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun bringForward(id: String) = reorderNode(id, +1)
     fun sendBackward(id: String) = reorderNode(id, -1)
+    fun bringToFront(id: String) = reorderNodeExtreme(id, toFront = true)
+    fun sendToBack(id: String) = reorderNodeExtreme(id, toFront = false)
+
+    fun renameNode(id: String, newName: String) {
+        val clean = newName.trim().ifEmpty { return }
+        mutateDocument { doc ->
+            doc.updateActivePage { p ->
+                val n = p.nodes[id] ?: return@updateActivePage p
+                p.copy(nodes = p.nodes + (id to n.copy(name = clean)))
+            }
+        }
+    }
+
+    fun setNodeColorTag(id: String, hex: String) = mutateDocument { doc ->
+        doc.updateActivePage { p ->
+            val n = p.nodes[id] ?: return@updateActivePage p
+            p.copy(nodes = p.nodes + (id to n.copy(colorTagHex = hex)))
+        }
+    }
+
+    fun selectAllLayers() {
+        val allIds = _uiState.value.document.activePage.nodes.keys
+        _uiState.value = _uiState.value.copy(selectedIds = allIds)
+        emitToast("Selected ${allIds.size} layers")
+    }
+
+    fun showAllLayers() = mutateDocument { doc ->
+        doc.updateActivePage { p ->
+            p.copy(nodes = p.nodes.mapValues { it.value.copy(visible = true) })
+        }
+    }
+
+    fun unlockAllLayers() = mutateDocument { doc ->
+        doc.updateActivePage { p ->
+            p.copy(nodes = p.nodes.mapValues { it.value.copy(locked = false) })
+        }
+    }
+
+    private fun reorderNodeExtreme(id: String, toFront: Boolean) = mutateDocument { doc ->
+        doc.updateActivePage { page ->
+            val node = page.nodes[id] ?: return@updateActivePage page
+            val pid = node.parentId
+            if (pid == null) {
+                val list = page.rootIds.toMutableList()
+                if (list.remove(id)) {
+                    if (toFront) list.add(id) else list.add(0, id)
+                }
+                page.copy(rootIds = list)
+            } else {
+                val parent = page.nodes[pid] ?: return@updateActivePage page
+                val list = parent.childrenIds.toMutableList()
+                if (list.remove(id)) {
+                    if (toFront) list.add(id) else list.add(0, id)
+                }
+                page.copy(nodes = page.nodes + (pid to parent.copy(childrenIds = list)))
+            }
+        }
+    }
 
     private fun reorderNode(id: String, delta: Int) = mutateDocument { doc ->
         doc.updateActivePage { page ->
@@ -588,30 +747,66 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private var clipboardSubtrees: List<Pair<DesignNode, List<DesignNode>>> = emptyList()
+
     fun copySelected() {
         val page = _uiState.value.document.activePage
-        clipboardNodes = _uiState.value.selectedIds.mapNotNull { page.nodes[it] }
+        val selected = _uiState.value.selectedIds.mapNotNull { page.nodes[it] }
+        clipboardNodes = selected
+        fun collectDescendants(n: DesignNode, out: MutableList<DesignNode>) {
+            n.childrenIds.forEach { cid ->
+                page.nodes[cid]?.let { child ->
+                    out += child
+                    collectDescendants(child, out)
+                }
+            }
+        }
+        clipboardSubtrees = selected.map { root ->
+            val desc = mutableListOf<DesignNode>()
+            collectDescendants(root, desc)
+            root to desc
+        }
         if (clipboardNodes.isNotEmpty()) emitToast("Copied ${clipboardNodes.size} layer(s)")
     }
 
     fun pasteClipboard() {
-        if (clipboardNodes.isEmpty()) return
+        if (clipboardSubtrees.isEmpty() && clipboardNodes.isEmpty()) return
         val newSel = mutableSetOf<String>()
         mutateDocument { doc ->
             doc.updateActivePage { page ->
                 val map = page.nodes.toMutableMap()
                 val roots = page.rootIds.toMutableList()
-                clipboardNodes.forEach { src ->
-                    val nid = newId("n")
-                    newSel += nid
-                    val dup = src.copy(id = nid, name = "${src.name} Copy", x = src.x + 20f, y = src.y + 20f, childrenIds = emptyList())
-                    map[nid] = dup
-                    val pid = dup.parentId
+                clipboardSubtrees.forEach { (src, descendants) ->
+                    val idMap = mutableMapOf<String, String>()
+                    val newRootId = newId("n")
+                    idMap[src.id] = newRootId
+                    descendants.forEach { d -> idMap[d.id] = newId("n") }
+
+                    val dupRoot = src.copy(
+                        id = newRootId,
+                        name = "${src.name} Copy",
+                        x = src.x + 20f,
+                        y = src.y + 20f,
+                        childrenIds = src.childrenIds.mapNotNull { idMap[it] }
+                    )
+                    map[newRootId] = dupRoot
+                    newSel += newRootId
+
+                    descendants.forEach { d ->
+                        val ndId = idMap[d.id]!!
+                        map[ndId] = d.copy(
+                            id = ndId,
+                            parentId = d.parentId?.let { idMap[it] },
+                            childrenIds = d.childrenIds.mapNotNull { idMap[it] }
+                        )
+                    }
+
+                    val pid = dupRoot.parentId
                     if (pid != null && map.containsKey(pid)) {
                         val p = map[pid]!!
-                        map[pid] = p.copy(childrenIds = p.childrenIds + nid)
+                        map[pid] = p.copy(childrenIds = p.childrenIds + newRootId)
                     } else {
-                        roots.add(nid)
+                        roots.add(newRootId)
                     }
                 }
                 page.copy(nodes = map, rootIds = roots)
@@ -722,18 +917,38 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         mutateDocument { doc ->
             doc.updateActivePage { page ->
                 val map = page.nodes.toMutableMap()
+                val selectedNodes = ids.mapNotNull { map[it] }
+                val rootMinX = selectedNodes.minOfOrNull { it.x } ?: 0f
+                val rootMaxX = selectedNodes.maxOfOrNull { it.x + it.width } ?: 390f
+                val rootMinY = selectedNodes.minOfOrNull { it.y } ?: 0f
+                val rootMaxY = selectedNodes.maxOfOrNull { it.y + it.height } ?: 844f
+                val rootSpanW = (rootMaxX - rootMinX).coerceAtLeast(1f)
+                val rootSpanH = (rootMaxY - rootMinY).coerceAtLeast(1f)
+
                 ids.forEach { id ->
                     val n = map[id] ?: return@forEach
-                    val parent = n.parentId?.let { map[it] } ?: return@forEach
-                    val aligned = when (mode) {
-                        "left" -> n.copy(x = 0f)
-                        "hcenter" -> n.copy(x = (parent.width - n.width) / 2f)
-                        "right" -> n.copy(x = parent.width - n.width)
-                        "top" -> n.copy(y = 0f)
-                        "vcenter" -> n.copy(y = (parent.height - n.height) / 2f)
-                        "bottom" -> n.copy(y = parent.height - n.height)
-                        else -> n
-                    }
+                    val parent = n.parentId?.let { map[it] }
+                    val aligned = if (parent != null) {
+                        when (mode) {
+                            "left" -> n.copy(x = 0f)
+                            "hcenter" -> n.copy(x = (parent.width - n.width) / 2f)
+                            "right" -> n.copy(x = parent.width - n.width)
+                            "top" -> n.copy(y = 0f)
+                            "vcenter" -> n.copy(y = (parent.height - n.height) / 2f)
+                            "bottom" -> n.copy(y = parent.height - n.height)
+                            else -> n
+                        }
+                    } else if (ids.size > 1) {
+                        when (mode) {
+                            "left" -> n.copy(x = rootMinX)
+                            "hcenter" -> n.copy(x = rootMinX + (rootSpanW - n.width) / 2f)
+                            "right" -> n.copy(x = rootMaxX - n.width)
+                            "top" -> n.copy(y = rootMinY)
+                            "vcenter" -> n.copy(y = rootMinY + (rootSpanH - n.height) / 2f)
+                            "bottom" -> n.copy(y = rootMaxY - n.height)
+                            else -> n
+                        }
+                    } else n
                     map[id] = aligned
                 }
                 page.copy(nodes = map)
@@ -829,6 +1044,112 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         emitToast("Replaced image")
     }
 
+    // ---- AI Studio Actions ----
+    fun insertGeneratedFrame(frame: DesignNode, children: List<DesignNode>) {
+        mutateDocument { doc ->
+            doc.updateActivePage { page ->
+                val map = page.nodes.toMutableMap()
+                map[frame.id] = frame
+                children.forEach { map[it.id] = it }
+                page.copy(nodes = map, rootIds = page.rootIds + frame.id)
+            }
+        }
+        _uiState.value = _uiState.value.copy(selectedIds = setOf(frame.id), activeDrawer = StudioDrawer.NONE)
+        emitToast("Generated ${frame.name}")
+    }
+
+    fun applyCopyToSelected(newText: String) {
+        updateSelectedNode { n ->
+            val ts = (n.textStyle ?: TextStyleData(n.name)).copy(content = newText)
+            n.copy(textStyle = ts)
+        }
+        emitToast("Applied UX copy")
+    }
+
+    fun applyPaletteTokens(newTokens: List<ColorToken>) {
+        mutateDocument { doc ->
+            doc.copy(designSystem = doc.designSystem.copy(colorTokens = newTokens))
+        }
+        emitToast("Applied palette to design tokens")
+    }
+
+    fun fixNodeContrast(nodeId: String, suggestedHex: String) {
+        mutateDocument { doc ->
+            doc.updateActivePage { page ->
+                val n = page.nodes[nodeId] ?: return@updateActivePage page
+                val ts = n.textStyle ?: return@updateActivePage page
+                page.copy(nodes = page.nodes + (nodeId to n.copy(textStyle = ts.copy(colorHex = suggestedHex))))
+            }
+        }
+        emitToast("Contrast fixed ($suggestedHex)")
+    }
+
+    // ---- Comments & Annotations ----
+    fun addComment(message: String, worldX: Float = 120f, worldY: Float = 140f) {
+        mutateDocument { doc ->
+            doc.updateActivePage { page ->
+                page.copy(comments = page.comments + CommentPin(x = worldX, y = worldY, message = message))
+            }
+        }
+        emitToast("Comment pinned")
+    }
+
+    fun replyComment(commentId: String, reply: String) = mutateDocument { doc ->
+        doc.updateActivePage { page ->
+            page.copy(comments = page.comments.map { if (it.id == commentId) it.copy(replies = it.replies + reply) else it })
+        }
+    }
+
+    fun toggleResolveComment(commentId: String) = mutateDocument { doc ->
+        doc.updateActivePage { page ->
+            page.copy(comments = page.comments.map { if (it.id == commentId) it.copy(resolved = !it.resolved) else it })
+        }
+    }
+
+    fun deleteComment(commentId: String) = mutateDocument { doc ->
+        doc.updateActivePage { page ->
+            page.copy(comments = page.comments.filterNot { it.id == commentId })
+        }
+    }
+
+    // ---- Version History Snapshots ----
+    fun saveVersionSnapshot(label: String) {
+        mutateDocument(recordHistory = false) { doc ->
+            val snapshotJson = DocumentJsonCodec.encode(doc.copy(versions = emptyList()), pretty = false)
+            val snap = VersionSnapshot(
+                label = label,
+                pageJson = snapshotJson,
+                frameCount = doc.pages.sumOf { it.rootIds.size },
+                nodeCount = doc.pages.sumOf { it.nodes.size }
+            )
+            doc.copy(versions = (doc.versions + snap).takeLast(20))
+        }
+        emitToast("Saved snapshot: $label")
+    }
+
+    fun restoreVersionSnapshot(snap: VersionSnapshot) {
+        runCatching { DocumentJsonCodec.decode(snap.pageJson) }.onSuccess { restored ->
+            pushUndoSnapshot()
+            val merged = restored.copy(
+                id = _uiState.value.document.id,
+                versions = _uiState.value.document.versions,
+                updatedAt = System.currentTimeMillis()
+            )
+            _uiState.value = _uiState.value.copy(
+                document = merged,
+                selectedIds = setOfNotNull(merged.activePage.rootIds.firstOrNull())
+            )
+            scheduleAutoSave()
+            emitToast("Restored: ${snap.label}")
+        }.onFailure {
+            emitToast("Snapshot could not be restored")
+        }
+    }
+
+    fun deleteVersionSnapshot(snapId: String) = mutateDocument(recordHistory = false) { doc ->
+        doc.copy(versions = doc.versions.filterNot { it.id == snapId })
+    }
+
     // ---- Export ----
     fun exportSelectedOrAll(context: Context, format: ExportImageFormat, scale: Int, transparentBg: Boolean, allFrames: Boolean) {
         viewModelScope.launch {
@@ -870,31 +1191,36 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun defaultNodeForType(
         id: String,
         type: NodeType,
-        parentId: String?,
+        parentFrame: DesignNode?,
         x: Float,
         y: Float,
         imageKey: String,
         iconName: String,
         svgPath: String
-    ): DesignNode = when (type) {
-        NodeType.FRAME -> DesignNode(id = id, name = "Frame", type = type, x = x, y = y, width = 390f, height = 844f, cornerRadius = CornerRadius.all(34f), fill = FillStyle(FillType.SOLID, "#12121A"), stroke = StrokeStyle(true, "#2D2D42", 1.5f), clipContent = true)
-        NodeType.TEXT -> DesignNode(id = id, name = "Heading", type = type, parentId = parentId, x = x, y = y, width = 220f, height = 34f, fill = FillStyle(FillType.NONE), textStyle = TextStyleData("New Headline", "Space Grotesk", 24f, 700, -0.3f, 28f, TextAlignMode.START, "#F8FAFC"))
-        NodeType.BUTTON -> DesignNode(id = id, name = "Button", type = type, parentId = parentId, x = x, y = y, width = 180f, height = 48f, cornerRadius = CornerRadius.all(14f), fill = FillStyle(FillType.LINEAR_GRADIENT, "#8B5CF6", "#8B5CF6", "#38BDF8", 120f), textStyle = TextStyleData("Tap Action", "Inter", 14f, 600, 0.2f, 18f, TextAlignMode.CENTER, "#FFFFFF"))
-        NodeType.CIRCLE -> DesignNode(id = id, name = "Circle", type = type, parentId = parentId, x = x, y = y, width = 96f, height = 96f, fill = FillStyle(FillType.LINEAR_GRADIENT, "#8B5CF6", "#A78BFA", "#38BDF8", 135f))
-        NodeType.LINE -> DesignNode(id = id, name = "Divider", type = type, parentId = parentId, x = x, y = y, width = 240f, height = 16f, fill = FillStyle(FillType.NONE), stroke = StrokeStyle(true, "#475569", 2f))
-        NodeType.CARD -> DesignNode(id = id, name = "Glass Card", type = type, parentId = parentId, x = x, y = y, width = 300f, height = 150f, cornerRadius = CornerRadius.all(20f), fill = FillStyle(FillType.SOLID, "#1B1B2A"), stroke = StrokeStyle(true, "#33334B", 1f))
-        NodeType.IMAGE -> DesignNode(id = id, name = "Image", type = type, parentId = parentId, x = x, y = y, width = 260f, height = 170f, cornerRadius = CornerRadius.all(18f), imageAssetKey = imageKey)
-        NodeType.ICON -> DesignNode(id = id, name = iconName, type = type, parentId = parentId, x = x, y = y, width = 40f, height = 40f, fill = FillStyle(FillType.SOLID, "#A78BFA"), iconName = iconName)
-        NodeType.SVG -> DesignNode(id = id, name = "Vector SVG", type = type, parentId = parentId, x = x, y = y, width = 72f, height = 72f, fill = FillStyle(FillType.SOLID, "#38BDF8"), svgPathData = svgPath.ifBlank { "M12,2 L22,12 L12,22 L2,12 Z" })
-        NodeType.INPUT -> DesignNode(id = id, name = "Input Field", type = type, parentId = parentId, x = x, y = y, width = 290f, height = 50f, cornerRadius = CornerRadius.all(14f), fill = FillStyle(FillType.SOLID, "#181824"), stroke = StrokeStyle(true, "#33334B", 1f), placeholderText = "Enter value...")
-        NodeType.NAV_BAR -> DesignNode(id = id, name = "Top Nav Bar", type = type, parentId = parentId, x = 0f, y = 0f, width = 390f, height = 64f, fill = FillStyle(FillType.SOLID, "#12121C"), textStyle = TextStyleData("Screen Title", "Space Grotesk", 20f, 700), iconName = "Notifications")
-        NodeType.BOTTOM_NAV -> DesignNode(id = id, name = "Bottom Nav", type = type, parentId = parentId, x = 0f, y = 768f, width = 390f, height = 76f, fill = FillStyle(FillType.SOLID, "#12121C"), stroke = StrokeStyle(true, "#2A2A3F", 1f), items = listOf("Home", "Explore", "Cards", "Profile"))
-        NodeType.TABS -> DesignNode(id = id, name = "Tabs", type = type, parentId = parentId, x = x, y = y, width = 300f, height = 42f, cornerRadius = CornerRadius.all(12f), fill = FillStyle(FillType.SOLID, "#181824"), items = listOf("Overview", "Details", "Code"))
-        NodeType.LIST -> DesignNode(id = id, name = "List View", type = type, parentId = parentId, x = x, y = y, width = 320f, height = 190f, cornerRadius = CornerRadius.all(18f), fill = FillStyle(FillType.SOLID, "#161622"), stroke = StrokeStyle(true, "#2A2A3F", 1f), items = listOf("Item One|+$120|Today", "Item Two|-$45|Yesterday", "Item Three|+$80|Dec 26"))
-        NodeType.CHECKBOX -> DesignNode(id = id, name = "Checkbox", type = type, parentId = parentId, x = x, y = y, width = 220f, height = 34f, fill = FillStyle(FillType.NONE), textStyle = TextStyleData("Accept terms", "Inter", 14f, 400, 0f, 18f, TextAlignMode.START, "#CBD5E1"))
-        NodeType.RADIO -> DesignNode(id = id, name = "Radio Button", type = type, parentId = parentId, x = x, y = y, width = 220f, height = 34f, fill = FillStyle(FillType.NONE), textStyle = TextStyleData("Select option", "Inter", 14f, 400, 0f, 18f, TextAlignMode.START, "#CBD5E1"))
-        NodeType.SWITCH -> DesignNode(id = id, name = "Toggle Switch", type = type, parentId = parentId, x = x, y = y, width = 290f, height = 50f, cornerRadius = CornerRadius.all(14f), fill = FillStyle(FillType.SOLID, "#181824"), textStyle = TextStyleData("Notifications", "Inter", 14f, 500, 0f, 18f, TextAlignMode.START, "#F1F5F9"))
-        NodeType.SLIDER -> DesignNode(id = id, name = "Slider", type = type, parentId = parentId, x = x, y = y, width = 260f, height = 40f, fill = FillStyle(FillType.SOLID, "#8B5CF6"), sliderValue = 0.65f)
-        else -> DesignNode(id = id, name = "Rectangle", type = NodeType.RECTANGLE, parentId = parentId, x = x, y = y, width = 160f, height = 100f, cornerRadius = CornerRadius.all(16f), fill = FillStyle(FillType.SOLID, "#252538"), stroke = StrokeStyle(true, "#3C3C58", 1f))
+    ): DesignNode {
+        val parentId = parentFrame?.id
+        val fw = parentFrame?.width ?: 390f
+        val fh = parentFrame?.height ?: 844f
+        return when (type) {
+            NodeType.FRAME -> DesignNode(id = id, name = "Frame", type = type, x = x, y = y, width = 390f, height = 844f, cornerRadius = CornerRadius.all(34f), fill = FillStyle(FillType.SOLID, "#12121A"), stroke = StrokeStyle(true, "#2D2D42", 1.5f), clipContent = true)
+            NodeType.TEXT -> DesignNode(id = id, name = "Heading", type = type, parentId = parentId, x = x, y = y, width = 220f, height = 34f, fill = FillStyle(FillType.NONE), textStyle = TextStyleData("New Headline", "Space Grotesk", 24f, 700, -0.3f, 28f, TextAlignMode.START, "#F8FAFC"))
+            NodeType.BUTTON -> DesignNode(id = id, name = "Button", type = type, parentId = parentId, x = x, y = y, width = 180f, height = 48f, cornerRadius = CornerRadius.all(14f), fill = FillStyle(FillType.LINEAR_GRADIENT, "#8B5CF6", "#8B5CF6", "#38BDF8", 120f), textStyle = TextStyleData("Tap Action", "Inter", 14f, 600, 0.2f, 18f, TextAlignMode.CENTER, "#FFFFFF"))
+            NodeType.CIRCLE -> DesignNode(id = id, name = "Circle", type = type, parentId = parentId, x = x, y = y, width = 96f, height = 96f, fill = FillStyle(FillType.LINEAR_GRADIENT, "#8B5CF6", "#A78BFA", "#38BDF8", 135f))
+            NodeType.LINE -> DesignNode(id = id, name = "Divider", type = type, parentId = parentId, x = x, y = y, width = 240f, height = 16f, fill = FillStyle(FillType.NONE), stroke = StrokeStyle(true, "#475569", 2f))
+            NodeType.CARD -> DesignNode(id = id, name = "Glass Card", type = type, parentId = parentId, x = x, y = y, width = 300f, height = 150f, cornerRadius = CornerRadius.all(20f), fill = FillStyle(FillType.SOLID, "#1B1B2A"), stroke = StrokeStyle(true, "#33334B", 1f))
+            NodeType.IMAGE -> DesignNode(id = id, name = "Image", type = type, parentId = parentId, x = x, y = y, width = 260f, height = 170f, cornerRadius = CornerRadius.all(18f), imageAssetKey = imageKey)
+            NodeType.ICON -> DesignNode(id = id, name = iconName, type = type, parentId = parentId, x = x, y = y, width = 40f, height = 40f, fill = FillStyle(FillType.SOLID, "#A78BFA"), iconName = iconName)
+            NodeType.SVG -> DesignNode(id = id, name = "Vector SVG", type = type, parentId = parentId, x = x, y = y, width = 72f, height = 72f, fill = FillStyle(FillType.SOLID, "#38BDF8"), svgPathData = svgPath.ifBlank { "M12,2 L22,12 L12,22 L2,12 Z" })
+            NodeType.INPUT -> DesignNode(id = id, name = "Input Field", type = type, parentId = parentId, x = x, y = y, width = 290f, height = 50f, cornerRadius = CornerRadius.all(14f), fill = FillStyle(FillType.SOLID, "#181824"), stroke = StrokeStyle(true, "#33334B", 1f), placeholderText = "Enter value...")
+            NodeType.NAV_BAR -> DesignNode(id = id, name = "Top Nav Bar", type = type, parentId = parentId, x = 0f, y = 0f, width = fw, height = 64f, fill = FillStyle(FillType.SOLID, "#12121C"), textStyle = TextStyleData("Screen Title", "Space Grotesk", 20f, 700), iconName = "Notifications")
+            NodeType.BOTTOM_NAV -> DesignNode(id = id, name = "Bottom Nav", type = type, parentId = parentId, x = 0f, y = (fh - 76f).coerceAtLeast(0f), width = fw, height = 76f, fill = FillStyle(FillType.SOLID, "#12121C"), stroke = StrokeStyle(true, "#2A2A3F", 1f), items = listOf("Home", "Explore", "Cards", "Profile"))
+            NodeType.TABS -> DesignNode(id = id, name = "Tabs", type = type, parentId = parentId, x = x, y = y, width = 300f, height = 42f, cornerRadius = CornerRadius.all(12f), fill = FillStyle(FillType.SOLID, "#181824"), items = listOf("Overview", "Details", "Code"))
+            NodeType.LIST -> DesignNode(id = id, name = "List View", type = type, parentId = parentId, x = x, y = y, width = 320f, height = 190f, cornerRadius = CornerRadius.all(18f), fill = FillStyle(FillType.SOLID, "#161622"), stroke = StrokeStyle(true, "#2A2A3F", 1f), items = listOf("Item One|+$120|Today", "Item Two|-$45|Yesterday", "Item Three|+$80|Dec 26"))
+            NodeType.CHECKBOX -> DesignNode(id = id, name = "Checkbox", type = type, parentId = parentId, x = x, y = y, width = 220f, height = 34f, fill = FillStyle(FillType.NONE), textStyle = TextStyleData("Accept terms", "Inter", 14f, 400, 0f, 18f, TextAlignMode.START, "#CBD5E1"))
+            NodeType.RADIO -> DesignNode(id = id, name = "Radio Button", type = type, parentId = parentId, x = x, y = y, width = 220f, height = 34f, fill = FillStyle(FillType.NONE), textStyle = TextStyleData("Select option", "Inter", 14f, 400, 0f, 18f, TextAlignMode.START, "#CBD5E1"))
+            NodeType.SWITCH -> DesignNode(id = id, name = "Toggle Switch", type = type, parentId = parentId, x = x, y = y, width = 290f, height = 50f, cornerRadius = CornerRadius.all(14f), fill = FillStyle(FillType.SOLID, "#181824"), textStyle = TextStyleData("Notifications", "Inter", 14f, 500, 0f, 18f, TextAlignMode.START, "#F1F5F9"))
+            NodeType.SLIDER -> DesignNode(id = id, name = "Slider", type = type, parentId = parentId, x = x, y = y, width = 260f, height = 40f, fill = FillStyle(FillType.SOLID, "#8B5CF6"), sliderValue = 0.65f)
+            else -> DesignNode(id = id, name = "Rectangle", type = NodeType.RECTANGLE, parentId = parentId, x = x, y = y, width = 160f, height = 100f, cornerRadius = CornerRadius.all(16f), fill = FillStyle(FillType.SOLID, "#252538"), stroke = StrokeStyle(true, "#3C3C58", 1f))
+        }
     }
 }

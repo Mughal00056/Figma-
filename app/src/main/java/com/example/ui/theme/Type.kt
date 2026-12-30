@@ -29,14 +29,59 @@ val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
-fun resolveFontFamily(name: String, customLookup: (String) -> FontFamily? = { null }): FontFamily =
-    when (name.lowercase()) {
+val PlusJakartaSansFontFamily = FontFamily(
+    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
+)
+
+val PoppinsFontFamily = FontFamily(
+    Font(R.font.poppins, FontWeight.Normal),
+    Font(R.font.poppins, FontWeight.Medium),
+    Font(R.font.poppins, FontWeight.SemiBold),
+    Font(R.font.poppins, FontWeight.Bold)
+)
+
+val PlayfairDisplayFontFamily = FontFamily(
+    Font(R.font.playfair_display, FontWeight.Normal),
+    Font(R.font.playfair_display, FontWeight.Medium),
+    Font(R.font.playfair_display, FontWeight.SemiBold),
+    Font(R.font.playfair_display, FontWeight.Bold)
+)
+
+val RobotoMonoFontFamily = FontFamily(
+    Font(R.font.roboto_mono, FontWeight.Normal),
+    Font(R.font.roboto_mono, FontWeight.Medium),
+    Font(R.font.roboto_mono, FontWeight.SemiBold),
+    Font(R.font.roboto_mono, FontWeight.Bold)
+)
+
+val StudioBuiltInFonts = listOf(
+    "Space Grotesk",
+    "Inter",
+    "Plus Jakarta Sans",
+    "Poppins",
+    "Playfair Display",
+    "JetBrains Mono",
+    "Roboto Mono",
+    "Serif"
+)
+
+fun resolveFontFamily(name: String, customLookup: (String) -> FontFamily? = { null }): FontFamily {
+    val clean = name.trim()
+    return when (clean.lowercase()) {
         "space grotesk", "display" -> SpaceGroteskFontFamily
+        "plus jakarta sans", "jakarta" -> PlusJakartaSansFontFamily
+        "poppins" -> PoppinsFontFamily
+        "playfair display", "playfair" -> PlayfairDisplayFontFamily
         "jetbrains mono", "mono", "monospace" -> JetBrainsMonoFontFamily
+        "roboto mono" -> RobotoMonoFontFamily
         "serif" -> FontFamily.Serif
-        "inter", "sans", "sans-serif", "default" -> InterFontFamily
-        else -> customLookup(name) ?: InterFontFamily
+        "inter", "sans", "sans-serif", "default", "" -> InterFontFamily
+        else -> customLookup(clean) ?: InterFontFamily
     }
+}
 
 val Typography = Typography(
     displayLarge = TextStyle(

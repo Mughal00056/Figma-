@@ -19,19 +19,23 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddBox
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
@@ -40,7 +44,9 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NearMe
@@ -81,6 +87,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ai.AiStudioPanel
 import com.example.assets.AssetsPanel
 import com.example.canvas.DesignCanvasViewport
 import com.example.components.ComponentsPanel
@@ -103,12 +110,12 @@ import com.example.ui.theme.AccentRose
 import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.AccentVioletBright
 import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.LocalStudioPalette
 import com.example.ui.theme.PanelObsidian
 import com.example.ui.theme.SurfaceChip
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.VoidBlack
 import kotlin.math.roundToInt
 
 @Composable
@@ -122,11 +129,14 @@ fun EditorScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameBuffer by remember { mutableStateOf(uiState.document.name) }
     var showContextMenu by remember { mutableStateOf(false) }
+    var showShortcutsDialog by remember { mutableStateOf(false) }
+    var pendingCommentPos by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    var pendingCommentText by remember { mutableStateOf("") }
     var inlineTextBuffer by remember(uiState.inlineTextTargetId) {
         val node = uiState.inlineTextTargetId?.let { uiState.document.activePage.nodes[it] }
         mutableStateOf(node?.textStyle?.content ?: node?.name ?: "")
     }
-    var landscapeLeftTab by remember { mutableIntStateOf(0) } // 0=Layers, 1=Insert, 2=Assets
+    var landscapeLeftTab by remember { mutableIntStateOf(0) } // 0=Layers, 1=Insert, 2=Assets, 3=AI, 4=Review
 
     BackHandler {
         if (uiState.activeDrawer != StudioDrawer.NONE) vm.setDrawer(StudioDrawer.NONE)
@@ -169,10 +179,11 @@ fun EditorScreen(
             }
         }
 
+    val palette = LocalStudioPalette.current
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(VoidBlack)
+            .background(palette.background)
             .then(keyboardModifier)
     ) {
         val isExpanded = maxWidth >= 760.dp
@@ -206,13 +217,15 @@ fun EditorScreen(
                         modifier = Modifier.width(268.dp).fillMaxHeight()
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            Row(
+                            LazyRow(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                GlassChip("Layers", landscapeLeftTab == 0, { landscapeLeftTab = 0 }, Modifier.weight(1f))
-                                GlassChip("Insert", landscapeLeftTab == 1, { landscapeLeftTab = 1 }, Modifier.weight(1f))
-                                GlassChip("Assets", landscapeLeftTab == 2, { landscapeLeftTab = 2 }, Modifier.weight(1f))
+                                item { GlassChip("Layers", landscapeLeftTab == 0, { landscapeLeftTab = 0 }) }
+                                item { GlassChip("Insert", landscapeLeftTab == 1, { landscapeLeftTab = 1 }) }
+                                item { GlassChip("Assets", landscapeLeftTab == 2, { landscapeLeftTab = 2 }) }
+                                item { GlassChip("AI", landscapeLeftTab == 3, { landscapeLeftTab = 3 }) }
+                                item { GlassChip("Review", landscapeLeftTab == 4, { landscapeLeftTab = 4 }) }
                             }
                             Box(modifier = Modifier.weight(1f)) {
                                 when (landscapeLeftTab) {
@@ -230,7 +243,14 @@ fun EditorScreen(
                                         onGroupSelected = vm::groupSelected,
                                         onUngroupSelected = vm::ungroupSelected,
                                         onBringForward = vm::bringForward,
-                                        onSendBackward = vm::sendBackward
+                                        onSendBackward = vm::sendBackward,
+                                        onBringToFront = vm::bringToFront,
+                                        onSendToBack = vm::sendToBack,
+                                        onRenameNode = vm::renameNode,
+                                        onSelectAll = vm::selectAllLayers,
+                                        onShowAll = vm::showAllLayers,
+                                        onUnlockAll = vm::unlockAllLayers,
+                                        onSetColorTag = vm::setNodeColorTag
                                     )
                                     1 -> ComponentsPanel(
                                         document = uiState.document,
@@ -241,7 +261,7 @@ fun EditorScreen(
                                         onAddColorToken = vm::addColorToken,
                                         onAddSpacingToken = vm::addSpacingToken
                                     )
-                                    else -> AssetsPanel(
+                                    2 -> AssetsPanel(
                                         assets = assets,
                                         hasSelectedImageNode = selectedNode?.type == NodeType.IMAGE,
                                         onAddAssetRecord = vm::addAssetRecord,
@@ -250,6 +270,29 @@ fun EditorScreen(
                                         onReplaceSelectedImage = vm::replaceSelectedImage,
                                         onInsertSvgAsset = { vm.insertNode(NodeType.SVG, svgPath = it.filePath) },
                                         onInsertIcon = { vm.insertNode(NodeType.ICON, iconName = it) },
+                                        onToast = vm::emitToast
+                                    )
+                                    3 -> AiStudioPanel(
+                                        document = uiState.document,
+                                        selectedNode = selectedNode,
+                                        aiRepo = vm.aiRepository,
+                                        onInsertGeneratedFrame = vm::insertGeneratedFrame,
+                                        onApplyCopyToSelected = vm::applyCopyToSelected,
+                                        onApplyPaletteTokens = vm::applyPaletteTokens,
+                                        onFixContrast = vm::fixNodeContrast
+                                    )
+                                    else -> StudioCollaborationPanel(
+                                        document = uiState.document,
+                                        selectedNode = selectedNode,
+                                        devModeEnabled = uiState.devModeEnabled,
+                                        onToggleDevMode = vm::toggleDevMode,
+                                        onAddComment = { msg -> vm.addComment(msg) },
+                                        onReplyComment = vm::replyComment,
+                                        onToggleResolveComment = vm::toggleResolveComment,
+                                        onDeleteComment = vm::deleteComment,
+                                        onSaveSnapshot = vm::saveVersionSnapshot,
+                                        onRestoreSnapshot = vm::restoreVersionSnapshot,
+                                        onDeleteSnapshot = vm::deleteVersionSnapshot,
                                         onToast = vm::emitToast
                                     )
                                 }
@@ -270,6 +313,11 @@ fun EditorScreen(
                             snapToGrid = preferences.snapToGrid,
                             showSmartGuides = preferences.showSmartGuides,
                             gridSize = preferences.gridSize,
+                            gridStyle = preferences.gridStyle,
+                            canvasBgHex = preferences.canvasBgHex,
+                            showFrameLabels = preferences.showFrameLabels,
+                            devMode = uiState.devModeEnabled,
+                            showComments = uiState.showComments,
                             onZoomPanChange = vm::setZoomPan,
                             onSelectNode = vm::selectNode,
                             onBeginInteraction = vm::pushUndoSnapshot,
@@ -278,7 +326,9 @@ fun EditorScreen(
                             onRotateNode = vm::rotateNode,
                             onDoubleTapNode = vm::openInlineTextEdit,
                             onCanvasCreateAt = { x, y -> vm.createNodeAt(x, y) },
-                            onAddGuide = vm::addGuide
+                            onAddGuide = vm::addGuide,
+                            onDropCommentAt = { x, y -> pendingCommentPos = x to y; pendingCommentText = "" },
+                            onClickCommentPin = { landscapeLeftTab = 4 }
                         )
                         FloatingCanvasHud(
                             zoom = uiState.zoom,
@@ -322,6 +372,11 @@ fun EditorScreen(
                 snapToGrid = preferences.snapToGrid,
                 showSmartGuides = preferences.showSmartGuides,
                 gridSize = preferences.gridSize,
+                gridStyle = preferences.gridStyle,
+                canvasBgHex = preferences.canvasBgHex,
+                showFrameLabels = preferences.showFrameLabels,
+                devMode = uiState.devModeEnabled,
+                showComments = uiState.showComments,
                 onZoomPanChange = vm::setZoomPan,
                 onSelectNode = vm::selectNode,
                 onBeginInteraction = vm::pushUndoSnapshot,
@@ -331,9 +386,22 @@ fun EditorScreen(
                 onDoubleTapNode = vm::openInlineTextEdit,
                 onCanvasCreateAt = { x, y -> vm.createNodeAt(x, y) },
                 onAddGuide = vm::addGuide,
+                onDropCommentAt = { x, y -> pendingCommentPos = x to y; pendingCommentText = "" },
+                onClickCommentPin = { vm.setDrawer(StudioDrawer.REVIEW) },
                 modifier = Modifier.fillMaxSize()
             )
 
+            // Focus mode exit chip
+            if (uiState.focusMode) {
+                GlassChip(
+                    label = "Exit Focus",
+                    selected = true,
+                    onClick = vm::toggleFocusMode,
+                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(14.dp)
+                )
+            }
+
+            if (!uiState.focusMode) {
             // Floating Glass Top Bar
             Column(
                 modifier = Modifier
@@ -402,6 +470,10 @@ fun EditorScreen(
                             DropdownMenuItem(text = { Text("Paste Layer", color = TextPrimary) }, leadingIcon = { Icon(Icons.Default.ContentPaste, null, tint = TextSecondary) }, onClick = { showContextMenu = false; vm.pasteClipboard() })
                             DropdownMenuItem(text = { Text("Duplicate", color = TextPrimary) }, leadingIcon = { Icon(Icons.Default.ContentCopy, null, tint = AccentCyan) }, onClick = { showContextMenu = false; vm.duplicateSelected() })
                             DropdownMenuItem(text = { Text(if (preferences.snapToGrid) "Snap: ON" else "Snap: OFF", color = TextPrimary) }, leadingIcon = { Icon(Icons.Default.GridOn, null, tint = AccentVioletBright) }, onClick = { showContextMenu = false; vm.toggleSnap() })
+                            DropdownMenuItem(text = { Text(if (uiState.devModeEnabled) "Dev Mode: ON" else "Dev Mode: OFF", color = TextPrimary) }, leadingIcon = { Icon(Icons.Default.Code, null, tint = AccentCyan) }, onClick = { showContextMenu = false; vm.toggleDevMode() })
+                            DropdownMenuItem(text = { Text(if (uiState.showComments) "Hide Pins" else "Show Pins", color = TextPrimary) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Comment, null, tint = AccentVioletBright) }, onClick = { showContextMenu = false; vm.toggleComments() })
+                            DropdownMenuItem(text = { Text("Focus Mode", color = TextPrimary) }, leadingIcon = { Icon(Icons.Default.Fullscreen, null, tint = TextSecondary) }, onClick = { showContextMenu = false; vm.toggleFocusMode() })
+                            DropdownMenuItem(text = { Text("Shortcuts Guide", color = TextPrimary) }, leadingIcon = { Icon(Icons.Default.Keyboard, null, tint = TextSecondary) }, onClick = { showContextMenu = false; showShortcutsDialog = true })
                             DropdownMenuItem(text = { Text("Clear Guides", color = TextPrimary) }, leadingIcon = { Icon(Icons.Default.Straighten, null, tint = TextMuted) }, onClick = { showContextMenu = false; vm.clearGuides() })
                             DropdownMenuItem(text = { Text("Delete Layer", color = AccentRose) }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = AccentRose) }, onClick = { showContextMenu = false; vm.deleteSelected() })
                         }
@@ -460,12 +532,29 @@ fun EditorScreen(
                         }
                     }
                     item {
+                        ToolbarTabButton(Icons.Default.AutoAwesome, "AI", uiState.activeDrawer == StudioDrawer.AI) {
+                            vm.setDrawer(StudioDrawer.AI)
+                        }
+                    }
+                    item {
+                        ToolbarTabButton(Icons.AutoMirrored.Filled.Comment, "Review", uiState.activeDrawer == StudioDrawer.REVIEW) {
+                            vm.setDrawer(StudioDrawer.REVIEW)
+                        }
+                    }
+                    item {
+                        ToolbarTabButton(Icons.AutoMirrored.Filled.Comment, "Pin", uiState.activeTool == EditorTool.COMMENT) {
+                            vm.setTool(if (uiState.activeTool == EditorTool.COMMENT) EditorTool.SELECT else EditorTool.COMMENT)
+                            vm.setDrawer(StudioDrawer.NONE)
+                        }
+                    }
+                    item {
                         ToolbarTabButton(Icons.Default.Timeline, "Proto", uiState.activeTool == EditorTool.PROTOTYPE) {
                             vm.setTool(if (uiState.activeTool == EditorTool.PROTOTYPE) EditorTool.SELECT else EditorTool.PROTOTYPE)
                         }
                     }
                 }
             }
+            } // end !focusMode
 
             // Slide-up Glass Drawer Sheet
             AnimatedVisibility(
@@ -500,6 +589,13 @@ fun EditorScreen(
                             onUngroupSelected = vm::ungroupSelected,
                             onBringForward = vm::bringForward,
                             onSendBackward = vm::sendBackward,
+                            onBringToFront = vm::bringToFront,
+                            onSendToBack = vm::sendToBack,
+                            onRenameNode = vm::renameNode,
+                            onSelectAll = vm::selectAllLayers,
+                            onShowAll = vm::showAllLayers,
+                            onUnlockAll = vm::unlockAllLayers,
+                            onSetColorTag = vm::setNodeColorTag,
                             onClose = { vm.setDrawer(StudioDrawer.NONE) }
                         )
                         StudioDrawer.PROPERTIES -> PropertiesPanel(
@@ -549,11 +645,59 @@ fun EditorScreen(
                             onToast = vm::emitToast,
                             onClose = { vm.setDrawer(StudioDrawer.NONE) }
                         )
+                        StudioDrawer.AI -> AiStudioPanel(
+                            document = uiState.document,
+                            selectedNode = selectedNode,
+                            aiRepo = vm.aiRepository,
+                            onInsertGeneratedFrame = vm::insertGeneratedFrame,
+                            onApplyCopyToSelected = vm::applyCopyToSelected,
+                            onApplyPaletteTokens = vm::applyPaletteTokens,
+                            onFixContrast = vm::fixNodeContrast,
+                            onClose = { vm.setDrawer(StudioDrawer.NONE) }
+                        )
+                        StudioDrawer.REVIEW -> StudioCollaborationPanel(
+                            document = uiState.document,
+                            selectedNode = selectedNode,
+                            devModeEnabled = uiState.devModeEnabled,
+                            onToggleDevMode = vm::toggleDevMode,
+                            onAddComment = { msg -> vm.addComment(msg) },
+                            onReplyComment = vm::replyComment,
+                            onToggleResolveComment = vm::toggleResolveComment,
+                            onDeleteComment = vm::deleteComment,
+                            onSaveSnapshot = vm::saveVersionSnapshot,
+                            onRestoreSnapshot = vm::restoreVersionSnapshot,
+                            onDeleteSnapshot = vm::deleteVersionSnapshot,
+                            onToast = vm::emitToast,
+                            onClose = { vm.setDrawer(StudioDrawer.NONE) }
+                        )
                         else -> Unit
                     }
                 }
             }
         }
+    }
+
+    if (showShortcutsDialog) {
+        KeyboardShortcutsDialog(onDismiss = { showShortcutsDialog = false })
+    }
+
+    pendingCommentPos?.let { (cx, cy) ->
+        AlertDialog(
+            onDismissRequest = { pendingCommentPos = null },
+            containerColor = PanelObsidian,
+            title = { Text("Add Canvas Comment", color = TextPrimary) },
+            text = { GlassTextField(pendingCommentText, { pendingCommentText = it }, "Leave a note...") },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (pendingCommentText.isNotBlank()) vm.addComment(pendingCommentText.trim(), cx, cy)
+                    pendingCommentPos = null
+                    vm.setTool(EditorTool.SELECT)
+                }) { Text("Pin", color = AccentVioletBright) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCommentPos = null }) { Text("Cancel", color = TextMuted) }
+            }
+        )
     }
 
     // Export Dialog Modal
@@ -681,6 +825,9 @@ private fun FloatingCanvasHud(
             GlassIconButton(Icons.Default.NearMe, "Select tool", { onToolChange(EditorTool.SELECT) }, selected = activeTool == EditorTool.SELECT)
             GlassIconButton(Icons.Default.PanTool, "Pan tool", { onToolChange(EditorTool.HAND) }, selected = activeTool == EditorTool.HAND)
             GlassIconButton(Icons.Default.CropFree, "Frame tool", { onToolChange(EditorTool.FRAME) }, selected = activeTool == EditorTool.FRAME)
+            GlassIconButton(Icons.AutoMirrored.Filled.Comment, "Comment pin tool", {
+                onToolChange(if (activeTool == EditorTool.COMMENT) EditorTool.SELECT else EditorTool.COMMENT)
+            }, selected = activeTool == EditorTool.COMMENT)
             GlassIconButton(Icons.Default.Timeline, "Prototype wires", {
                 onToolChange(if (activeTool == EditorTool.PROTOTYPE) EditorTool.SELECT else EditorTool.PROTOTYPE)
             }, selected = activeTool == EditorTool.PROTOTYPE)
@@ -702,6 +849,8 @@ private fun ToolbarTabButton(
 ) {
     Column(
         modifier = Modifier
+            .widthIn(min = 48.dp)
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

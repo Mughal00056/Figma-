@@ -1,7 +1,10 @@
 package com.example.core.serialization
 
 import com.example.core.model.AutoLayoutConfig
+import com.example.core.model.BlendModeType
 import com.example.core.model.ColorToken
+import com.example.core.model.CommentPin
+import com.example.core.model.VersionSnapshot
 import com.example.core.model.ComponentDef
 import com.example.core.model.ComponentVariant
 import com.example.core.model.ConstraintsConfig
@@ -59,6 +62,20 @@ object DocumentJsonCodec {
         root.put("components", compArr)
 
         root.put("designSystem", encodeDesignSystem(doc.designSystem))
+
+        val verArr = JSONArray()
+        doc.versions.forEach { v ->
+            verArr.put(JSONObject().apply {
+                put("id", v.id)
+                put("label", v.label)
+                put("note", v.note)
+                put("pageJson", v.pageJson)
+                put("frameCount", v.frameCount)
+                put("nodeCount", v.nodeCount)
+                put("createdAt", v.createdAt)
+            })
+        }
+        root.put("versions", verArr)
         return if (pretty) root.toString(2) else root.toString()
     }
 
@@ -81,6 +98,24 @@ object DocumentJsonCodec {
         val dsObj = root.optJSONObject("designSystem")
         val ds = if (dsObj != null) decodeDesignSystem(dsObj) else DesignSystem()
 
+        val verArr = root.optJSONArray("versions") ?: JSONArray()
+        val versions = buildList {
+            for (i in 0 until verArr.length()) {
+                val vo = verArr.getJSONObject(i)
+                add(
+                    VersionSnapshot(
+                        id = vo.optString("id"),
+                        label = vo.optString("label", "Snapshot"),
+                        note = vo.optString("note", ""),
+                        pageJson = vo.optString("pageJson", "{}"),
+                        frameCount = vo.optInt("frameCount", 1),
+                        nodeCount = vo.optInt("nodeCount", 0),
+                        createdAt = vo.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+
         val activeId = root.optString("activePageId", pages.first().id)
         return DesignDocument(
             id = root.optString("id", "proj_imported"),
@@ -90,7 +125,8 @@ object DocumentJsonCodec {
             pages = pages,
             activePageId = if (pages.any { it.id == activeId }) activeId else pages.first().id,
             components = components,
-            designSystem = ds
+            designSystem = ds,
+            versions = versions
         )
     }
 
@@ -103,6 +139,20 @@ object DocumentJsonCodec {
         val nodesArr = JSONArray()
         page.nodes.values.forEach { nodesArr.put(encodeNode(it)) }
         put("nodes", nodesArr)
+        val cmtArr = JSONArray()
+        page.comments.forEach { c ->
+            cmtArr.put(JSONObject().apply {
+                put("id", c.id)
+                put("x", c.x.toDouble())
+                put("y", c.y.toDouble())
+                put("author", c.author)
+                put("message", c.message)
+                put("resolved", c.resolved)
+                put("replies", JSONArray(c.replies))
+                put("createdAt", c.createdAt)
+            })
+        }
+        put("comments", cmtArr)
     }
 
     private fun decodePage(obj: JSONObject): DesignPage {
@@ -115,13 +165,32 @@ object DocumentJsonCodec {
             val n = decodeNode(nodesArr.getJSONObject(i))
             nodes[n.id] = n
         }
+        val cmtArr = obj.optJSONArray("comments") ?: JSONArray()
+        val comments = buildList {
+            for (i in 0 until cmtArr.length()) {
+                val co = cmtArr.getJSONObject(i)
+                add(
+                    CommentPin(
+                        id = co.optString("id"),
+                        x = co.optDouble("x", 0.0).toFloat(),
+                        y = co.optDouble("y", 0.0).toFloat(),
+                        author = co.optString("author", "Designer"),
+                        message = co.optString("message", ""),
+                        resolved = co.optBoolean("resolved", false),
+                        replies = co.optJSONArray("replies").toStringList(),
+                        createdAt = co.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
         return DesignPage(
             id = obj.optString("id", "pg_1"),
             name = obj.optString("name", "Page 1"),
             nodes = nodes,
             rootIds = rootIds.filter { nodes.containsKey(it) },
             guidesHorizontal = guidesH,
-            guidesVertical = guidesV
+            guidesVertical = guidesV,
+            comments = comments
         )
     }
 
@@ -135,8 +204,19 @@ object DocumentJsonCodec {
         put("width", n.width.toDouble())
         put("height", n.height.toDouble())
         put("rotation", n.rotation.toDouble())
+        put("scaleX", n.scaleX.toDouble())
+        put("scaleY", n.scaleY.toDouble())
+        put("skewX", n.skewX.toDouble())
+        put("skewY", n.skewY.toDouble())
+        put("pivotX", n.pivotX.toDouble())
+        put("pivotY", n.pivotY.toDouble())
+        put("flipX", n.flipX)
+        put("flipY", n.flipY)
+        put("aspectLocked", n.aspectLocked)
         put("opacity", n.opacity.toDouble())
         put("blurRadius", n.blurRadius.toDouble())
+        put("blendMode", n.blendMode.name)
+        put("colorTagHex", n.colorTagHex)
         put("visible", n.visible)
         put("locked", n.locked)
         put("clipContent", n.clipContent)
@@ -184,8 +264,19 @@ object DocumentJsonCodec {
             width = o.optDouble("width", 120.0).toFloat().coerceAtLeast(1f),
             height = o.optDouble("height", 48.0).toFloat().coerceAtLeast(1f),
             rotation = o.optDouble("rotation", 0.0).toFloat(),
+            scaleX = o.optDouble("scaleX", 1.0).toFloat().coerceIn(0.1f, 5f),
+            scaleY = o.optDouble("scaleY", 1.0).toFloat().coerceIn(0.1f, 5f),
+            skewX = o.optDouble("skewX", 0.0).toFloat().coerceIn(-45f, 45f),
+            skewY = o.optDouble("skewY", 0.0).toFloat().coerceIn(-45f, 45f),
+            pivotX = o.optDouble("pivotX", 0.5).toFloat().coerceIn(0f, 1f),
+            pivotY = o.optDouble("pivotY", 0.5).toFloat().coerceIn(0f, 1f),
+            flipX = o.optBoolean("flipX", false),
+            flipY = o.optBoolean("flipY", false),
+            aspectLocked = o.optBoolean("aspectLocked", false),
             opacity = o.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
             blurRadius = o.optDouble("blurRadius", 0.0).toFloat().coerceAtLeast(0f),
+            blendMode = o.optEnum("blendMode", BlendModeType.NORMAL),
+            colorTagHex = o.optString("colorTagHex", ""),
             visible = o.optBoolean("visible", true),
             locked = o.optBoolean("locked", false),
             clipContent = o.optBoolean("clipContent", false),
@@ -279,6 +370,7 @@ object DocumentJsonCodec {
         put("offsetX", s.offsetX.toDouble())
         put("offsetY", s.offsetY.toDouble())
         put("blurRadius", s.blurRadius.toDouble())
+        put("spread", s.spread.toDouble())
     }
 
     private fun decodeShadow(o: JSONObject) = ShadowStyle(
@@ -287,7 +379,8 @@ object DocumentJsonCodec {
         opacity = o.optDouble("opacity", 0.45).toFloat(),
         offsetX = o.optDouble("offsetX", 0.0).toFloat(),
         offsetY = o.optDouble("offsetY", 8.0).toFloat(),
-        blurRadius = o.optDouble("blurRadius", 20.0).toFloat()
+        blurRadius = o.optDouble("blurRadius", 20.0).toFloat(),
+        spread = o.optDouble("spread", 0.0).toFloat()
     )
 
     private fun encodeCornerRadius(c: CornerRadius) = JSONObject().apply {

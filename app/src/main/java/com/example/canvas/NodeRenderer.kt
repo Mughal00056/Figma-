@@ -31,17 +31,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +58,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.model.BlendModeType
 import com.example.core.model.DesignNode
 import com.example.core.model.DesignPage
 import com.example.core.model.FillStyle
@@ -70,6 +77,7 @@ import com.example.ui.theme.parseHexColor
 import com.example.ui.theme.resolveFontFamily
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tan
 
 fun buildFillBrush(fill: FillStyle, width: Float, height: Float): Brush? {
     val alpha = fill.opacity.coerceIn(0f, 1f)
@@ -164,11 +172,43 @@ fun RenderDesignNode(
         .graphicsLayer {
             alpha = node.opacity.coerceIn(0f, 1f)
             rotationZ = node.rotation
+            transformOrigin = TransformOrigin(node.pivotX.coerceIn(0f, 1f), node.pivotY.coerceIn(0f, 1f))
+            scaleX = node.scaleX.coerceIn(0.1f, 5f) * if (node.flipX) -1f else 1f
+            scaleY = node.scaleY.coerceIn(0.1f, 5f) * if (node.flipY) -1f else 1f
+            if (node.blendMode != BlendModeType.NORMAL) {
+                compositingStrategy = CompositingStrategy.Offscreen
+                blendMode = when (node.blendMode) {
+                    BlendModeType.MULTIPLY -> BlendMode.Multiply
+                    BlendModeType.SCREEN -> BlendMode.Screen
+                    BlendModeType.OVERLAY -> BlendMode.Overlay
+                    BlendModeType.DARKEN -> BlendMode.Darken
+                    BlendModeType.LIGHTEN -> BlendMode.Lighten
+                    BlendModeType.HARD_LIGHT -> BlendMode.Hardlight
+                    BlendModeType.DIFFERENCE -> BlendMode.Difference
+                    BlendModeType.NORMAL -> BlendMode.SrcOver
+                }
+            }
+        }
+        .let { m ->
+            if (node.skewX != 0f || node.skewY != 0f) {
+                m.drawWithContent {
+                    val sx = tan(Math.toRadians(node.skewX.coerceIn(-45f, 45f).toDouble())).toFloat()
+                    val sy = tan(Math.toRadians(node.skewY.coerceIn(-45f, 45f).toDouble())).toFloat()
+                    val px = size.width * node.pivotX.coerceIn(0f, 1f)
+                    val py = size.height * node.pivotY.coerceIn(0f, 1f)
+                    drawContext.canvas.nativeCanvas.save()
+                    drawContext.canvas.nativeCanvas.translate(px, py)
+                    drawContext.canvas.nativeCanvas.skew(sx, sy)
+                    drawContext.canvas.nativeCanvas.translate(-px, -py)
+                    drawContent()
+                    drawContext.canvas.nativeCanvas.restore()
+                }
+            } else m
         }
         .let { m ->
             if (hasShadow) {
                 m.shadow(
-                    elevation = (node.shadow.blurRadius * 0.45f).coerceIn(1f, 24f).dp,
+                    elevation = ((node.shadow.blurRadius + node.shadow.spread) * 0.45f).coerceIn(1f, 28f).dp,
                     shape = shape,
                     ambientColor = parseHexColor(node.shadow.colorHex, Color.Black).copy(alpha = node.shadow.opacity),
                     spotColor = parseHexColor(node.shadow.colorHex, Color.Black).copy(alpha = node.shadow.opacity)
@@ -305,15 +345,19 @@ fun RenderDesignNode(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val inputFontVer = StudioFileManager.fontVersion.intValue
+                    val inputFontFamily = remember(node.textStyle?.fontFamily, inputFontVer) {
+                        resolveFontFamily(node.textStyle?.fontFamily ?: "Inter") {
+                            StudioFileManager.getCustomFontFamily(it)
+                        }
+                    }
                     Text(
                         text = node.textStyle?.content?.takeIf { it.isNotBlank() && it != "Text" } ?: node.placeholderText,
                         color = if (node.textStyle?.content?.isNotBlank() == true && node.textStyle.content != "Text") {
                             parseHexColor(node.textStyle.colorHex, TextPrimary)
                         } else TextMuted.copy(alpha = 0.7f),
                         fontSize = (node.textStyle?.fontSize ?: 14f).sp,
-                        fontFamily = resolveFontFamily(node.textStyle?.fontFamily ?: "Inter") {
-                            StudioFileManager.getCustomFontFamily(it)
-                        },
+                        fontFamily = inputFontFamily,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -532,7 +576,8 @@ private fun RenderStyledText(
     modifier: Modifier = Modifier,
     centered: Boolean = false
 ) {
-    val fontFamily = remember(ts.fontFamily) {
+    val fontVersion = StudioFileManager.fontVersion.intValue
+    val fontFamily = remember(ts.fontFamily, fontVersion) {
         resolveFontFamily(ts.fontFamily) { StudioFileManager.getCustomFontFamily(it) }
     }
     val textColor = parseHexColor(ts.colorHex, TextPrimary)

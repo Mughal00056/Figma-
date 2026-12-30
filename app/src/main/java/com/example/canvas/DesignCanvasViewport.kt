@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.core.layout.AutoLayoutEngine
 import com.example.core.model.DesignDocument
 import com.example.core.model.DesignNode
@@ -50,9 +52,12 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PanelObsidian
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.parseHexColor
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 data class SmartGuideLine(val isVertical: Boolean, val worldPos: Float)
 
@@ -72,6 +77,11 @@ fun DesignCanvasViewport(
     snapToGrid: Boolean,
     showSmartGuides: Boolean,
     gridSize: Int,
+    gridStyle: String = "DOTS",
+    canvasBgHex: String = "#101018",
+    showFrameLabels: Boolean = true,
+    devMode: Boolean = false,
+    showComments: Boolean = true,
     onZoomPanChange: (Float, Offset) -> Unit,
     onSelectNode: (String?, Boolean) -> Unit,
     onBeginInteraction: () -> Unit,
@@ -81,6 +91,8 @@ fun DesignCanvasViewport(
     onDoubleTapNode: (DesignNode) -> Unit,
     onCanvasCreateAt: (worldX: Float, worldY: Float) -> Unit,
     onAddGuide: (isHorizontal: Boolean, worldPos: Float) -> Unit,
+    onDropCommentAt: (worldX: Float, worldY: Float) -> Unit = { _, _ -> },
+    onClickCommentPin: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val page = document.activePage
@@ -89,11 +101,16 @@ fun DesignCanvasViewport(
     val rulerPx = if (showRulers) rulerDp.value * density else 0f
 
     var smartGuides by remember { mutableStateOf<List<SmartGuideLine>>(emptyList()) }
+    val bgColor = remember(canvasBgHex) { parseHexColor(canvasBgHex, CanvasCharcoal) }
+    val gridInk = remember(bgColor) {
+        val lum = 0.2126f * bgColor.red + 0.7152f * bgColor.green + 0.0722f * bgColor.blue
+        if (lum > 0.55f) Color.Black else Color.White
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(CanvasCharcoal)
+            .background(bgColor)
     ) {
         // 1. Background Grid + Pan/Zoom + Tap gesture layer
         Box(
@@ -114,11 +131,15 @@ fun DesignCanvasViewport(
                         onZoomPanChange(newZoom, newPan)
                     }
                 }
-                .pointerInput(activeTool, page, zoom, pan, density) {
+                .pointerInput(activeTool, page, zoom, pan, density, snapToGrid, gridSize) {
                     detectTapGestures(
                         onTap = { tapOffset ->
                             val worldX = (tapOffset.x - pan.x) / (zoom * density)
                             val worldY = (tapOffset.y - pan.y) / (zoom * density)
+                            if (activeTool == EditorTool.COMMENT) {
+                                onDropCommentAt(worldX, worldY)
+                                return@detectTapGestures
+                            }
                             if (activeTool in listOf(
                                     EditorTool.FRAME,
                                     EditorTool.RECT,
@@ -163,18 +184,48 @@ fun DesignCanvasViewport(
                     if (stepPx >= 12f) {
                         val startX = ((pan.x % stepPx) + stepPx) % stepPx
                         val startY = ((pan.y % stepPx) + stepPx) % stepPx
-                        var x = startX
-                        while (x < size.width) {
-                            var y = startY
-                            while (y < size.height) {
-                                drawCircle(
-                                    color = Color.White.copy(alpha = if (zoom > 0.9f) 0.11f else 0.06f),
-                                    radius = if (zoom > 1.2f) 1.6f else 1.2f,
-                                    center = Offset(x, y)
-                                )
-                                y += stepPx
+                        val alpha = if (zoom > 0.9f) 0.11f else 0.06f
+                        when (gridStyle) {
+                            "LINES" -> {
+                                var x = startX
+                                while (x < size.width) {
+                                    drawLine(gridInk.copy(alpha = alpha * 0.65f), Offset(x, 0f), Offset(x, size.height), 1f)
+                                    x += stepPx
+                                }
+                                var y = startY
+                                while (y < size.height) {
+                                    drawLine(gridInk.copy(alpha = alpha * 0.65f), Offset(0f, y), Offset(size.width, y), 1f)
+                                    y += stepPx
+                                }
                             }
-                            x += stepPx
+                            "CROSS" -> {
+                                val arm = 3.5f
+                                var x = startX
+                                while (x < size.width) {
+                                    var y = startY
+                                    while (y < size.height) {
+                                        drawLine(gridInk.copy(alpha = alpha), Offset(x - arm, y), Offset(x + arm, y), 1f)
+                                        drawLine(gridInk.copy(alpha = alpha), Offset(x, y - arm), Offset(x, y + arm), 1f)
+                                        y += stepPx
+                                    }
+                                    x += stepPx
+                                }
+                            }
+                            else -> {
+                                var x = startX
+                                while (x < size.width) {
+                                    var y = startY
+                                    while (y < size.height) {
+                                        drawCircle(
+                                            color = gridInk.copy(alpha = alpha),
+                                            radius = if (zoom > 1.2f) 1.6f else 1.2f,
+                                            center = Offset(x, y)
+                                        )
+                                        y += stepPx
+                                    }
+                                    x += stepPx
+                                }
+                            }
                         }
                     }
                 }
@@ -182,8 +233,8 @@ fun DesignCanvasViewport(
                 // Origin crosshairs
                 val originX = pan.x
                 val originY = pan.y
-                drawLine(Color.White.copy(alpha = 0.06f), Offset(originX, 0f), Offset(originX, size.height), 1f)
-                drawLine(Color.White.copy(alpha = 0.06f), Offset(0f, originY), Offset(size.width, originY), 1f)
+                drawLine(gridInk.copy(alpha = 0.08f), Offset(originX, 0f), Offset(originX, size.height), 1f)
+                drawLine(gridInk.copy(alpha = 0.08f), Offset(0f, originY), Offset(size.width, originY), 1f)
             }
 
             // 2. Transformed World Space Layer
@@ -202,14 +253,16 @@ fun DesignCanvasViewport(
                     if (!frame.visible) return@forEach
 
                     // Frame name badge floating above artboard
-                    Text(
-                        text = if (frame.isOverlay) "◈ ${frame.name} (Overlay)" else frame.name,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = (11f / zoom.coerceAtLeast(0.45f)).coerceIn(10f, 22f).sp,
-                        color = if (selectedIds.contains(frame.id)) AccentVioletBright else TextMuted,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.offset(frame.x.dp, (frame.y - 22f / zoom.coerceAtLeast(0.55f)).dp)
-                    )
+                    if (showFrameLabels) {
+                        Text(
+                            text = if (frame.isOverlay) "◈ ${frame.name} (Overlay)" else frame.name,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = (11f / zoom.coerceAtLeast(0.45f)).coerceIn(10f, 22f).sp,
+                            color = if (selectedIds.contains(frame.id)) AccentVioletBright else TextMuted,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.offset(frame.x.dp, (frame.y - 22f / zoom.coerceAtLeast(0.55f)).dp)
+                        )
+                    }
 
                     RenderDesignNode(
                         node = frame,
@@ -283,6 +336,8 @@ fun DesignCanvasViewport(
                         absY = absY,
                         zoom = zoom,
                         isPrimary = selectedIds.size == 1,
+                        devMode = devMode,
+                        allowDirectDrag = activeTool == EditorTool.SELECT,
                         onBeginDrag = onBeginInteraction,
                         onDrag = { dx, dy ->
                             onMoveSelected(dx, dy) { guides -> smartGuides = guides }
@@ -291,6 +346,32 @@ fun DesignCanvasViewport(
                         onResize = { newX, newY, newW, newH -> onResizeNode(selId, newX, newY, newW, newH) },
                         onRotate = { deg -> onRotateNode(selId, deg) }
                     )
+                }
+
+                // Canvas Comment Pins
+                if (showComments) {
+                    val inv = 1f / zoom.coerceIn(0.35f, 2.5f)
+                    page.comments.forEachIndexed { idx, pin ->
+                        Box(
+                            modifier = Modifier
+                                .offset(pin.x.dp, pin.y.dp)
+                                .size((28f * inv).dp)
+                                .clip(CircleShape)
+                                .background(if (pin.resolved) Color(0xFF10B981) else AccentViolet)
+                                .border((1.8f * inv).dp, Color.White, CircleShape)
+                                .pointerInput(pin.id) {
+                                    detectTapGestures { onClickCommentPin() }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${idx + 1}",
+                                fontSize = (11f * inv).coerceIn(9f, 18f).sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -358,35 +439,59 @@ private fun SelectionOverlayBox(
     absY: Float,
     zoom: Float,
     isPrimary: Boolean,
+    devMode: Boolean,
+    allowDirectDrag: Boolean,
     onBeginDrag: () -> Unit,
     onDrag: (Float, Float) -> Unit,
     onDragEnd: () -> Unit,
     onResize: (Float, Float, Float, Float) -> Unit,
     onRotate: (Float) -> Unit
 ) {
+    val latestNode by rememberUpdatedState(node)
+    val latestOnDrag by rememberUpdatedState(onDrag)
+    val latestOnResize by rememberUpdatedState(onResize)
+    val latestOnRotate by rememberUpdatedState(onRotate)
+
     val invScale = (1f / zoom.coerceIn(0.25f, 3.5f))
     val handleSize = (11f * invScale).dp
+    val handleTouchSize = (28f * invScale).dp
     val borderWidth = (1.6f * invScale).dp
+    val rimColor = if (devMode) AccentCyan else AccentVioletBright
 
     Box(
         modifier = Modifier
+            .zIndex(10f)
             .offset(absX.dp, absY.dp)
             .size(node.width.dp, node.height.dp)
-            .border(borderWidth, AccentVioletBright, RoundedCornerShape(2.dp))
-            .pointerInput(node.id, node.locked) {
-                if (node.locked) return@pointerInput
+            .graphicsLayer {
+                rotationZ = node.rotation
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(node.pivotX.coerceIn(0f, 1f), node.pivotY.coerceIn(0f, 1f))
+            }
+            .border(borderWidth, rimColor, RoundedCornerShape(2.dp))
+            .pointerInput(node.id, node.locked, allowDirectDrag) {
+                if (node.locked || !allowDirectDrag) return@pointerInput
                 detectDragGestures(
                     onDragStart = { onBeginDrag() },
                     onDragEnd = { onDragEnd() },
                     onDragCancel = { onDragEnd() },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        onDrag(dragAmount.x / density, dragAmount.y / density)
+                        val rawDx = dragAmount.x / density
+                        val rawDy = dragAmount.y / density
+                        val rot = latestNode.rotation
+                        if (rot != 0f) {
+                            val rad = Math.toRadians(rot.toDouble())
+                            val c = cos(rad).toFloat()
+                            val s = sin(rad).toFloat()
+                            latestOnDrag(rawDx * c - rawDy * s, rawDx * s + rawDy * c)
+                        } else {
+                            latestOnDrag(rawDx, rawDy)
+                        }
                     }
                 )
             }
     ) {
-        if (isPrimary && !node.locked) {
+        if (isPrimary && !node.locked && allowDirectDrag) {
             // Dimension badge centered below box
             Box(
                 modifier = Modifier
@@ -397,7 +502,8 @@ private fun SelectionOverlayBox(
                     .padding(horizontal = (6f * invScale).dp, vertical = (2f * invScale).dp)
             ) {
                 Text(
-                    text = "${node.width.roundToInt()} × ${node.height.roundToInt()}",
+                    text = if (devMode) "W:${node.width.roundToInt()} H:${node.height.roundToInt()} R:${node.cornerRadius.uniform.roundToInt()} ${node.fill.colorHex}"
+                    else "${node.width.roundToInt()} × ${node.height.roundToInt()}${if (node.rotation != 0f) " · ${node.rotation.roundToInt()}°" else ""}",
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = (9.5f * invScale).coerceIn(8f, 20f).sp,
                     color = TextPrimary,
@@ -405,108 +511,125 @@ private fun SelectionOverlayBox(
                 )
             }
 
-            // Rotation handle above top center
+            // Rotation handle above top center (generous touch area, never restarts mid-drag!)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = (-24f * invScale).dp)
-                    .size((14f * invScale).dp)
-                    .clip(CircleShape)
-                    .background(TextPrimary)
-                    .border(borderWidth, AccentCyan, CircleShape)
-                    .pointerInput(node.id, node.rotation) {
-                        var currentRot = node.rotation
+                    .offset(y = (-28f * invScale).dp)
+                    .size(handleTouchSize)
+                    .pointerInput(node.id) {
+                        var currentRot = 0f
                         detectDragGestures(
-                            onDragStart = { onBeginDrag() },
+                            onDragStart = {
+                                currentRot = latestNode.rotation
+                                onBeginDrag()
+                            },
                             onDrag = { change, drag ->
                                 change.consume()
-                                currentRot = (currentRot + (atan2(drag.y.toDouble(), drag.x.toDouble()) * 0.6f).toFloat() + drag.x * 0.5f) % 360f
-                                onRotate(currentRot)
+                                currentRot = (currentRot + drag.x * 0.6f) % 360f
+                                latestOnRotate(currentRot)
                             }
                         )
-                    }
-            )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size((14f * invScale).dp)
+                        .clip(CircleShape)
+                        .background(TextPrimary)
+                        .border(borderWidth, AccentCyan, CircleShape)
+                )
+            }
 
-            // Bottom-Right Resize Handle
+            // Bottom-Right Resize Handle (live state via rememberUpdatedState)
             ResizeCornerHandle(
-                sizeDp = handleSize,
+                touchSize = handleTouchSize,
+                visualSize = handleSize,
                 borderWidth = borderWidth,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = handleSize / 2, y = handleSize / 2)
+                    .offset(x = handleTouchSize / 2, y = handleTouchSize / 2)
                     .pointerInput(node.id) {
                         detectDragGestures(
                             onDragStart = { onBeginDrag() },
                             onDrag = { change, drag ->
                                 change.consume()
-                                val nw = (node.width + drag.x / density).coerceAtLeast(16f)
-                                val nh = (node.height + drag.y / density).coerceAtLeast(8f)
-                                onResize(node.x, node.y, nw, nh)
+                                val n = latestNode
+                                val nw = (n.width + drag.x / density).coerceAtLeast(16f)
+                                val nh = (n.height + drag.y / density).coerceAtLeast(8f)
+                                latestOnResize(n.x, n.y, nw, nh)
                             }
                         )
                     }
             )
             // Bottom-Left Resize Handle
             ResizeCornerHandle(
-                sizeDp = handleSize,
+                touchSize = handleTouchSize,
+                visualSize = handleSize,
                 borderWidth = borderWidth,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .offset(x = -handleSize / 2, y = handleSize / 2)
+                    .offset(x = -handleTouchSize / 2, y = handleTouchSize / 2)
                     .pointerInput(node.id) {
                         detectDragGestures(
                             onDragStart = { onBeginDrag() },
                             onDrag = { change, drag ->
                                 change.consume()
+                                val n = latestNode
                                 val dx = drag.x / density
-                                val nw = (node.width - dx).coerceAtLeast(16f)
-                                val nx = if (nw > 16f) node.x + dx else node.x
-                                val nh = (node.height + drag.y / density).coerceAtLeast(8f)
-                                onResize(nx, node.y, nw, nh)
+                                val nw = (n.width - dx).coerceAtLeast(16f)
+                                val nx = if (nw > 16f) n.x + dx else n.x
+                                val nh = (n.height + drag.y / density).coerceAtLeast(8f)
+                                latestOnResize(nx, n.y, nw, nh)
                             }
                         )
                     }
             )
             // Top-Right Resize Handle
             ResizeCornerHandle(
-                sizeDp = handleSize,
+                touchSize = handleTouchSize,
+                visualSize = handleSize,
                 borderWidth = borderWidth,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = handleSize / 2, y = -handleSize / 2)
+                    .offset(x = handleTouchSize / 2, y = -handleTouchSize / 2)
                     .pointerInput(node.id) {
                         detectDragGestures(
                             onDragStart = { onBeginDrag() },
                             onDrag = { change, drag ->
                                 change.consume()
+                                val n = latestNode
                                 val dy = drag.y / density
-                                val nw = (node.width + drag.x / density).coerceAtLeast(16f)
-                                val nh = (node.height - dy).coerceAtLeast(8f)
-                                val ny = if (nh > 8f) node.y + dy else node.y
-                                onResize(node.x, ny, nw, nh)
+                                val nw = (n.width + drag.x / density).coerceAtLeast(16f)
+                                val nh = (n.height - dy).coerceAtLeast(8f)
+                                val ny = if (nh > 8f) n.y + dy else n.y
+                                latestOnResize(n.x, ny, nw, nh)
                             }
                         )
                     }
             )
             // Top-Left Resize Handle
             ResizeCornerHandle(
-                sizeDp = handleSize,
+                touchSize = handleTouchSize,
+                visualSize = handleSize,
                 borderWidth = borderWidth,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset(x = -handleSize / 2, y = -handleSize / 2)
+                    .offset(x = -handleTouchSize / 2, y = -handleTouchSize / 2)
                     .pointerInput(node.id) {
                         detectDragGestures(
                             onDragStart = { onBeginDrag() },
                             onDrag = { change, drag ->
                                 change.consume()
+                                val n = latestNode
                                 val dx = drag.x / density
                                 val dy = drag.y / density
-                                val nw = (node.width - dx).coerceAtLeast(16f)
-                                val nh = (node.height - dy).coerceAtLeast(8f)
-                                onResize(
-                                    if (nw > 16f) node.x + dx else node.x,
-                                    if (nh > 8f) node.y + dy else node.y,
+                                val nw = (n.width - dx).coerceAtLeast(16f)
+                                val nh = (n.height - dy).coerceAtLeast(8f)
+                                latestOnResize(
+                                    if (nw > 16f) n.x + dx else n.x,
+                                    if (nh > 8f) n.y + dy else n.y,
                                     nw,
                                     nh
                                 )
@@ -520,29 +643,64 @@ private fun SelectionOverlayBox(
 
 @Composable
 private fun ResizeCornerHandle(
-    sizeDp: androidx.compose.ui.unit.Dp,
+    touchSize: androidx.compose.ui.unit.Dp,
+    visualSize: androidx.compose.ui.unit.Dp,
     borderWidth: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = modifier
-            .size(sizeDp)
-            .background(Color.White, RoundedCornerShape(2.dp))
-            .border(borderWidth, AccentViolet, RoundedCornerShape(2.dp))
-    )
+        modifier = modifier.size(touchSize),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(visualSize)
+                .background(Color.White, RoundedCornerShape(2.dp))
+                .border(borderWidth, AccentViolet, RoundedCornerShape(2.dp))
+        )
+    }
 }
 
 /**
  * Top-most visible, unlocked node hit test traversing reverse draw order.
+ * Supports inverse-rotated hit testing, scaleX/scaleY, and generous padding for thin lines/small icons.
  */
 fun hitTestNode(page: DesignPage, worldX: Float, worldY: Float): DesignNode? {
+    fun pointInNode(node: DesignNode, nx: Float, ny: Float, wx: Float, wy: Float): Boolean {
+        val pad = when {
+            node.type == NodeType.LINE -> 16f
+            node.width < 32f || node.height < 32f -> 10f
+            else -> 2f
+        }
+        val px = nx + node.width * node.pivotX.coerceIn(0f, 1f)
+        val py = ny + node.height * node.pivotY.coerceIn(0f, 1f)
+        var lx = wx - px
+        var ly = wy - py
+        if (node.rotation != 0f) {
+            val rad = Math.toRadians((-node.rotation).toDouble())
+            val c = cos(rad).toFloat()
+            val s = sin(rad).toFloat()
+            val rx = lx * c - ly * s
+            val ry = lx * s + ly * c
+            lx = rx
+            ly = ry
+        }
+        val sx = node.scaleX.coerceAtLeast(0.1f)
+        val sy = node.scaleY.coerceAtLeast(0.1f)
+        lx /= sx
+        ly /= sy
+        val localX = lx + node.width * node.pivotX.coerceIn(0f, 1f)
+        val localY = ly + node.height * node.pivotY.coerceIn(0f, 1f)
+        return localX in (-pad)..(node.width + pad) && localY in (-pad)..(node.height + pad)
+    }
+
     fun searchList(ids: List<String>, offsetX: Float, offsetY: Float): DesignNode? {
         for (i in ids.lastIndex downTo 0) {
             val node = page.nodes[ids[i]] ?: continue
             if (!node.visible || node.locked) continue
             val nx = offsetX + node.x
             val ny = offsetY + node.y
-            val inside = worldX in nx..(nx + node.width) && worldY in ny..(ny + node.height)
+            val inside = pointInNode(node, nx, ny, worldX, worldY)
             if (node.childrenIds.isNotEmpty() && (!node.clipContent || inside)) {
                 val childHit = searchList(node.childrenIds, nx, ny)
                 if (childHit != null) return childHit

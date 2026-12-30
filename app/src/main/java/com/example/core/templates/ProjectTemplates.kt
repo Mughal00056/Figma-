@@ -63,6 +63,14 @@ object ProjectTemplates {
             frameCount = 1
         ),
         ProjectTemplateMeta(
+            id = "ux_wireframe",
+            name = "UX Wireframe Flow",
+            subtitle = "Low-fi screens, persona card & onboarding journey flow",
+            category = "UX Flow",
+            accentHex = "#F43F5E",
+            frameCount = 2
+        ),
+        ProjectTemplateMeta(
             id = "blank_mobile",
             name = "Blank Mobile",
             subtitle = "Clean 390x844 artboard ready for custom layout & components",
@@ -77,6 +85,7 @@ object ProjectTemplates {
             "glass_fintech" -> createFintechProject(customName ?: "Aether Wallet")
             "sonic_commerce" -> createCommerceProject(customName ?: "Sonic Store")
             "design_system" -> createDesignSystemProject(customName ?: "Forge UI Kit")
+            "ux_wireframe" -> createUxWireframeProject(customName ?: "UX Wireframe Flow")
             else -> createBlankProject(customName ?: "Untitled Design")
         }
     }
@@ -665,16 +674,116 @@ object ProjectTemplates {
         return DesignDocument(id = newId("proj"), name = name, pages = listOf(page), activePageId = page.id)
     }
 
-    private fun createBlankProject(name: String): DesignDocument {
+    private fun createUxWireframeProject(name: String): DesignDocument {
+        val nodes = LinkedHashMap<String, DesignNode>()
+        val f1Id = "ux_persona"
+        val f2Id = "ux_flow"
+
+        val c1 = listOf("ux_badge", "ux_title", "ux_card", "ux_goals", "ux_pain", "ux_next")
+        nodes["ux_badge"] = DesignNode(
+            id = "ux_badge", name = "UX Step Tag", type = NodeType.BUTTON, parentId = f1Id,
+            x = 24f, y = 32f, width = 132f, height = 30f, cornerRadius = CornerRadius.all(15f),
+            fill = FillStyle(FillType.SOLID, "#2A1B2E"), stroke = StrokeStyle(true, "#F43F5E", 1f),
+            textStyle = TextStyleData("01 · PERSONA", "JetBrains Mono", 11f, 600, 0.8f, 14f, TextAlignMode.CENTER, "#FDA4AF")
+        )
+        nodes["ux_title"] = DesignNode(
+            id = "ux_title", name = "Persona Title", type = NodeType.TEXT, parentId = f1Id,
+            x = 24f, y = 78f, width = 342f, height = 38f, fill = FillStyle(FillType.NONE),
+            textStyle = TextStyleData("Maya · Mobile Designer", "Plus Jakarta Sans", 24f, 700, -0.3f, 30f, TextAlignMode.START, "#F8FAFC")
+        )
+        nodes["ux_card"] = DesignNode(
+            id = "ux_card", name = "Empathy Summary", type = NodeType.CARD, parentId = f1Id,
+            x = 24f, y = 130f, width = 342f, height = 112f, cornerRadius = CornerRadius.all(18f),
+            fill = FillStyle(FillType.SOLID, "#181826"), stroke = StrokeStyle(true, "#33334B", 1f)
+        )
+        nodes["ux_goals"] = DesignNode(
+            id = "ux_goals", name = "User Goals List", type = NodeType.LIST, parentId = f1Id,
+            x = 24f, y = 262f, width = 342f, height = 198f, cornerRadius = CornerRadius.all(18f),
+            fill = FillStyle(FillType.SOLID, "#151520"), stroke = StrokeStyle(true, "#2D2D42", 1f),
+            items = listOf("Fast prototyping|High|On mobile", "Clean handoff|High|8 code exports", "Reusable tokens|Med|Sync styles")
+        )
+        nodes["ux_pain"] = DesignNode(
+            id = "ux_pain", name = "Pain Points Note", type = NodeType.TEXT, parentId = f1Id,
+            x = 24f, y = 482f, width = 342f, height = 74f, fill = FillStyle(FillType.NONE),
+            textStyle = TextStyleData("Pain points: tiny touch handles, missing custom fonts, and hard-to-find layer groups on phones.", "Inter", 13f, 400, 0f, 20f, TextAlignMode.START, "#CBD5E1")
+        )
+        nodes["ux_next"] = DesignNode(
+            id = "ux_next", name = "Open User Flow", type = NodeType.BUTTON, parentId = f1Id,
+            x = 24f, y = 736f, width = 342f, height = 54f, cornerRadius = CornerRadius.all(16f),
+            fill = FillStyle(FillType.LINEAR_GRADIENT, "#F43F5E", "#F43F5E", "#8B5CF6", 120f),
+            textStyle = TextStyleData("Next: Wireframe Flow →", "Poppins", 14f, 600, 0.2f, 18f, TextAlignMode.CENTER, "#FFFFFF"),
+            interaction = PrototypeInteraction(action = InteractionActionType.NAVIGATE, targetFrameId = f2Id, transition = TransitionType.SLIDE_LEFT)
+        )
+        nodes[f1Id] = DesignNode(
+            id = f1Id, name = "UX · Persona Sheet", type = NodeType.FRAME,
+            x = 60f, y = 80f, width = 390f, height = 844f, cornerRadius = CornerRadius.all(32f),
+            fill = FillStyle(FillType.SOLID, "#0D0D14"), stroke = StrokeStyle(true, "#F43F5E", 1.5f),
+            clipContent = true, childrenIds = c1
+        )
+
+        val c2 = listOf("uf_nav", "uf_s1", "uf_s2", "uf_s3", "uf_back")
+        nodes["uf_nav"] = DesignNode(
+            id = "uf_nav", name = "Flow Header", type = NodeType.NAV_BAR, parentId = f2Id,
+            x = 0f, y = 0f, width = 390f, height = 64f, fill = FillStyle(FillType.SOLID, "#12121C"),
+            textStyle = TextStyleData("User Journey", "Plus Jakarta Sans", 19f, 700), iconName = "ArrowBack",
+            interaction = PrototypeInteraction(action = InteractionActionType.BACK, transition = TransitionType.SLIDE_RIGHT)
+        )
+        nodes["uf_s1"] = DesignNode(
+            id = "uf_s1", name = "Wireframe Block 1", type = NodeType.CARD, parentId = f2Id,
+            x = 24f, y = 90f, width = 342f, height = 132f, cornerRadius = CornerRadius.all(14f),
+            fill = FillStyle(FillType.SOLID, "#1A1A28"), stroke = StrokeStyle(true, "#64748B", 1.5f, dashed = true)
+        )
+        nodes["uf_s2"] = DesignNode(
+            id = "uf_s2", name = "Wireframe Block 2", type = NodeType.LIST, parentId = f2Id,
+            x = 24f, y = 246f, width = 342f, height = 196f, cornerRadius = CornerRadius.all(14f),
+            fill = FillStyle(FillType.SOLID, "#161622"), stroke = StrokeStyle(true, "#475569", 1.2f, dashed = true),
+            items = listOf("Discover|Step 1|Browse templates", "Customize|Step 2|Transform & fonts", "Export|Step 3|Copy clean code")
+        )
+        nodes["uf_s3"] = DesignNode(
+            id = "uf_s3", name = "UX Tabs", type = NodeType.TABS, parentId = f2Id,
+            x = 24f, y = 468f, width = 342f, height = 44f, cornerRadius = CornerRadius.all(12f),
+            fill = FillStyle(FillType.SOLID, "#181826"), items = listOf("Lo-Fi", "Hi-Fi", "Proto")
+        )
+        nodes["uf_back"] = DesignNode(
+            id = "uf_back", name = "Back to Persona", type = NodeType.BUTTON, parentId = f2Id,
+            x = 24f, y = 736f, width = 342f, height = 52f, cornerRadius = CornerRadius.all(14f),
+            fill = FillStyle(FillType.SOLID, "#1F1F30"), stroke = StrokeStyle(true, "#475569", 1f),
+            textStyle = TextStyleData("← Back to Persona", "Inter", 14f, 600, 0.2f, 18f, TextAlignMode.CENTER, "#E2E8F0"),
+            interaction = PrototypeInteraction(action = InteractionActionType.BACK, transition = TransitionType.SLIDE_RIGHT)
+        )
+        nodes[f2Id] = DesignNode(
+            id = f2Id, name = "UX · Wireframe Flow", type = NodeType.FRAME,
+            x = 510f, y = 80f, width = 390f, height = 844f, cornerRadius = CornerRadius.all(32f),
+            fill = FillStyle(FillType.SOLID, "#0D0D14"), stroke = StrokeStyle(true, "#38BDF8", 1.5f),
+            clipContent = true, childrenIds = c2
+        )
+
+        val page = DesignPage(id = "pg_ux", name = "UX Research", nodes = nodes, rootIds = listOf(f1Id, f2Id))
+        return DesignDocument(id = newId("proj"), name = name, pages = listOf(page), activePageId = page.id)
+    }
+
+    fun createCustomCanvas(
+        name: String,
+        width: Float,
+        height: Float,
+        cornerRadius: Float = 28f,
+        bgHex: String = "#12121A"
+    ): DesignDocument {
         val fId = newId("frame")
+        val cleanBg = bgHex.ifBlank { "#12121A" }
+        val isLightBg = cleanBg.equals("#FFFFFF", true) || cleanBg.equals("#F8FAFC", true) || cleanBg.equals("#F1F5F9", true)
+        val strokeHex = if (isLightBg) "#CBD5E1" else "#2D2D42"
         val frame = DesignNode(
             id = fId,
-            name = "Mobile Frame",
+            name = name.ifBlank { "Canvas" },
             type = NodeType.FRAME,
-            x = 60f, y = 80f, width = 390f, height = 844f,
-            cornerRadius = CornerRadius.all(34f),
-            fill = FillStyle(FillType.SOLID, "#12121A"),
-            stroke = StrokeStyle(true, "#2D2D42", 1.5f),
+            x = 60f,
+            y = 80f,
+            width = width.coerceIn(100f, 4096f),
+            height = height.coerceIn(100f, 4096f),
+            cornerRadius = CornerRadius.all(cornerRadius.coerceIn(0f, minOf(width, height) / 2f)),
+            fill = FillStyle(FillType.SOLID, cleanBg),
+            stroke = StrokeStyle(true, strokeHex, 1.5f),
             clipContent = true
         )
         val page = DesignPage(
@@ -683,6 +792,14 @@ object ProjectTemplates {
             nodes = mapOf(fId to frame),
             rootIds = listOf(fId)
         )
-        return DesignDocument(id = newId("proj"), name = name, pages = listOf(page), activePageId = page.id)
+        return DesignDocument(
+            id = newId("proj"),
+            name = name.ifBlank { "Untitled Design" },
+            pages = listOf(page),
+            activePageId = page.id
+        )
     }
+
+    private fun createBlankProject(name: String): DesignDocument =
+        createCustomCanvas(name = name, width = 390f, height = 844f, cornerRadius = 34f, bgHex = "#12121A")
 }

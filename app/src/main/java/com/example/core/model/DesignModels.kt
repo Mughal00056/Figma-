@@ -32,6 +32,17 @@ enum class FillType { NONE, SOLID, LINEAR_GRADIENT, RADIAL_GRADIENT }
 
 enum class StrokeAlign { INSIDE, CENTER, OUTSIDE }
 
+enum class BlendModeType(val label: String) {
+    NORMAL("Normal"),
+    MULTIPLY("Multiply"),
+    SCREEN("Screen"),
+    OVERLAY("Overlay"),
+    DARKEN("Darken"),
+    LIGHTEN("Lighten"),
+    HARD_LIGHT("Hard Light"),
+    DIFFERENCE("Difference")
+}
+
 enum class LayoutMode { NONE, HORIZONTAL, VERTICAL }
 
 enum class MainAxisAlign { START, CENTER, END, SPACE_BETWEEN }
@@ -79,7 +90,8 @@ enum class EditorTool(val label: String) {
     TEXT("Text"),
     BUTTON("Button"),
     IMAGE("Image"),
-    PROTOTYPE("Proto")
+    PROTOTYPE("Proto"),
+    COMMENT("Comment")
 }
 
 enum class CodeFormat(val label: String, val extension: String, val shortTag: String) {
@@ -131,7 +143,8 @@ data class ShadowStyle(
     val opacity: Float = 0.45f,
     val offsetX: Float = 0f,
     val offsetY: Float = 8f,
-    val blurRadius: Float = 20f
+    val blurRadius: Float = 20f,
+    val spread: Float = 0f
 )
 
 data class CornerRadius(
@@ -216,8 +229,19 @@ data class DesignNode(
     val width: Float = 120f,
     val height: Float = 48f,
     val rotation: Float = 0f,
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f,
+    val skewX: Float = 0f,
+    val skewY: Float = 0f,
+    val pivotX: Float = 0.5f,
+    val pivotY: Float = 0.5f,
+    val flipX: Boolean = false,
+    val flipY: Boolean = false,
+    val aspectLocked: Boolean = false,
     val opacity: Float = 1f,
     val blurRadius: Float = 0f,
+    val blendMode: BlendModeType = BlendModeType.NORMAL,
+    val colorTagHex: String = "",
     val visible: Boolean = true,
     val locked: Boolean = false,
     val clipContent: Boolean = false,
@@ -249,13 +273,35 @@ data class DesignNode(
     val childrenIds: List<String> = emptyList()
 )
 
+data class CommentPin(
+    val id: String = newId("cmt"),
+    val x: Float,
+    val y: Float,
+    val author: String = "Designer",
+    val message: String,
+    val resolved: Boolean = false,
+    val replies: List<String> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class VersionSnapshot(
+    val id: String = newId("ver"),
+    val label: String,
+    val note: String = "",
+    val pageJson: String,
+    val frameCount: Int,
+    val nodeCount: Int,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 data class DesignPage(
     val id: String = newId("pg"),
     val name: String = "Page 1",
     val nodes: Map<String, DesignNode> = emptyMap(),
     val rootIds: List<String> = emptyList(),
     val guidesHorizontal: List<Float> = emptyList(),
-    val guidesVertical: List<Float> = emptyList()
+    val guidesVertical: List<Float> = emptyList(),
+    val comments: List<CommentPin> = emptyList()
 )
 
 data class ColorToken(
@@ -315,7 +361,8 @@ data class DesignDocument(
     val pages: List<DesignPage> = listOf(DesignPage()),
     val activePageId: String = pages.first().id,
     val components: List<ComponentDef> = emptyList(),
-    val designSystem: DesignSystem = DesignSystem()
+    val designSystem: DesignSystem = DesignSystem(),
+    val versions: List<VersionSnapshot> = emptyList()
 ) {
     val activePage: DesignPage
         get() = pages.firstOrNull { it.id == activePageId } ?: pages.first()

@@ -1,5 +1,7 @@
 package com.example.properties
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AlignHorizontalLeft
@@ -35,13 +38,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import com.example.core.model.BlendModeType
+import com.example.core.model.ContrastAuditUtil
 import com.example.core.model.CornerRadius
 import com.example.core.model.CrossAxisAlign
 import com.example.core.model.DesignDocument
@@ -59,6 +68,7 @@ import com.example.core.model.TextAlignMode
 import com.example.core.model.TextDecorationMode
 import com.example.core.model.TextStyleData
 import com.example.core.model.TransitionType
+import com.example.core.model.VectorShapePresets
 import com.example.core.model.VerticalConstraint
 import com.example.core_ui.ColorPaletteRow
 import com.example.core_ui.GlassChip
@@ -74,10 +84,12 @@ import com.example.ui.theme.AccentRose
 import com.example.ui.theme.AccentViolet
 import com.example.ui.theme.AccentVioletBright
 import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.StudioBuiltInFonts
 import com.example.ui.theme.SurfaceChip
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.parseHexColor
 import kotlin.math.roundToInt
 
 @Composable
@@ -92,7 +104,23 @@ fun PropertiesPanel(
     onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var activeTab by remember { mutableIntStateOf(0) }
+    val fontVersion by StudioFileManager.fontVersion
+    val customFonts = remember(fontVersion) { StudioFileManager.listCustomFontNames() }
+    val fontImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = StudioFileManager.importFontFromUri(context, uri)
+                if (res != null) {
+                    onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(fontFamily = res.name)) }
+                } else {
+                    android.widget.Toast.makeText(context, "Invalid font file (.ttf / .otf)", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     val tabs = listOf("Design", "Text", "Layout", "Proto")
     val page = document.activePage
 
@@ -180,12 +208,26 @@ fun PropertiesPanel(
                     }
 
                     item {
-                        SectionHeader("Layer Name")
+                        SectionHeader("Layer Name & Color Tag")
                         GlassTextField(
                             value = node.name,
                             onValueChange = { v -> onUpdateNode { it.copy(name = v) } },
                             placeholder = "Layer name"
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("", "#8B5CF6", "#38BDF8", "#10B981", "#F59E0B", "#F43F5E").forEach { hex ->
+                                val isSel = node.colorTagHex == hex
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(if (hex.isBlank()) SurfaceChip else parseHexColor(hex))
+                                        .border(if (isSel) 2.dp else 1.dp, if (isSel) Color.White else HairlineBorder, CircleShape)
+                                        .clickable { onUpdateNode { it.copy(colorTagHex = hex) } }
+                                )
+                            }
+                        }
                     }
 
                     item {
@@ -200,9 +242,56 @@ fun PropertiesPanel(
                             NumberInputBox("H", node.height, { v -> onUpdateNode { it.copy(height = v.coerceAtLeast(4f)) } }, Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GlassChip("Flip H", node.flipX, { onUpdateNode { it.copy(flipX = !it.flipX) } }, Modifier.weight(1f))
+                            GlassChip("Flip V", node.flipY, { onUpdateNode { it.copy(flipY = !it.flipY) } }, Modifier.weight(1f))
+                            GlassChip(if (node.aspectLocked) "Ratio 🔒" else "Ratio Free", node.aspectLocked, { onUpdateNode { it.copy(aspectLocked = !it.aspectLocked) } }, Modifier.weight(1.2f))
+                        }
+                    }
+
+                    item {
+                        SectionHeader(
+                            title = "Custom Transform",
+                            trailing = {
+                                GlassChip("Reset", false, {
+                                    onUpdateNode { it.copy(rotation = 0f, scaleX = 1f, scaleY = 1f, skewX = 0f, skewY = 0f, pivotX = 0.5f, pivotY = 0.5f, flipX = false, flipY = false) }
+                                })
+                            }
+                        )
                         LabeledSlider("Rotation", node.rotation, -180f..180f, { v -> onUpdateNode { it.copy(rotation = v) } }, "${node.rotation.roundToInt()}°")
+                        LabeledSlider("Scale X", node.scaleX, 0.2f..3f, { v -> onUpdateNode { it.copy(scaleX = v) } }, String.format("%.2fx", node.scaleX))
+                        LabeledSlider("Scale Y", node.scaleY, 0.2f..3f, { v -> onUpdateNode { it.copy(scaleY = v) } }, String.format("%.2fx", node.scaleY))
+                        LabeledSlider("Skew X", node.skewX, -35f..35f, { v -> onUpdateNode { it.copy(skewX = v) } }, "${node.skewX.roundToInt()}°")
+                        LabeledSlider("Skew Y", node.skewY, -35f..35f, { v -> onUpdateNode { it.copy(skewY = v) } }, "${node.skewY.roundToInt()}°")
+                        Spacer(Modifier.height(4.dp))
+                        Text("Pivot Origin", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val pivots = listOf(
+                                Triple("TL", 0f, 0f),
+                                Triple("Top", 0.5f, 0f),
+                                Triple("TR", 1f, 0f),
+                                Triple("Left", 0f, 0.5f),
+                                Triple("Center", 0.5f, 0.5f),
+                                Triple("Right", 1f, 0.5f),
+                                Triple("BL", 0f, 1f),
+                                Triple("Bot", 0.5f, 1f),
+                                Triple("BR", 1f, 1f)
+                            )
+                            items(pivots) { (lbl, px, py) ->
+                                val isSel = node.pivotX == px && node.pivotY == py
+                                GlassChip(lbl, isSel, { onUpdateNode { it.copy(pivotX = px, pivotY = py) } })
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         LabeledSlider("Opacity", node.opacity * 100f, 0f..100f, { v -> onUpdateNode { it.copy(opacity = v / 100f) } }, "${(node.opacity * 100).roundToInt()}%")
                         LabeledSlider("Blur", node.blurRadius, 0f..24f, { v -> onUpdateNode { it.copy(blurRadius = v) } }, "${node.blurRadius.roundToInt()}dp")
+                        Spacer(Modifier.height(6.dp))
+                        SectionHeader("Blend Mode")
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(BlendModeType.entries) { bm ->
+                                GlassChip(bm.label, node.blendMode == bm, { onUpdateNode { it.copy(blendMode = bm) } })
+                            }
+                        }
                     }
 
                     item {
@@ -287,6 +376,7 @@ fun PropertiesPanel(
                         if (node.shadow.enabled) {
                             ColorPaletteRow(node.shadow.colorHex, { hex -> onUpdateNode { it.copy(shadow = it.shadow.copy(colorHex = hex)) } }, tokenHexes)
                             LabeledSlider("Shadow Blur", node.shadow.blurRadius, 0f..48f, { v -> onUpdateNode { it.copy(shadow = it.shadow.copy(blurRadius = v)) } }, "${node.shadow.blurRadius.roundToInt()}dp")
+                            LabeledSlider("Shadow Spread", node.shadow.spread, 0f..24f, { v -> onUpdateNode { it.copy(shadow = it.shadow.copy(spread = v)) } }, "${node.shadow.spread.roundToInt()}dp")
                             LabeledSlider("Shadow Y", node.shadow.offsetY, -24f..24f, { v -> onUpdateNode { it.copy(shadow = it.shadow.copy(offsetY = v)) } }, "${node.shadow.offsetY.roundToInt()}dp")
                             LabeledSlider("Shadow Alpha", node.shadow.opacity * 100f, 0f..100f, { v -> onUpdateNode { it.copy(shadow = it.shadow.copy(opacity = v / 100f)) } }, "${(node.shadow.opacity * 100).roundToInt()}%")
                         }
@@ -312,6 +402,45 @@ fun PropertiesPanel(
                         }
                     }
 
+                    if (node.type == NodeType.SVG) {
+                        item {
+                            SectionHeader("Vector Shape Presets & Path")
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(VectorShapePresets.all) { preset ->
+                                    GlassChip(preset.name, node.svgPathData == preset.pathData, {
+                                        onUpdateNode { it.copy(svgPathData = preset.pathData, name = preset.name) }
+                                    })
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            GlassTextField(
+                                value = node.svgPathData,
+                                onValueChange = { p -> onUpdateNode { it.copy(svgPathData = p) } },
+                                placeholder = "M12,2 L22,12 ...",
+                                monospace = true,
+                                singleLine = false
+                            )
+                        }
+                    }
+
+                    if (node.textStyle != null && node.type in listOf(NodeType.TEXT, NodeType.BUTTON)) {
+                        item {
+                            val bg = if (node.type == NodeType.BUTTON) node.fill.colorHex else (node.parentId?.let { page.nodes[it]?.fill?.colorHex } ?: "#0D0D14")
+                            val ratio = ContrastAuditUtil.contrastRatio(node.textStyle.colorHex, bg)
+                            val grade = ContrastAuditUtil.wcagGrade(ratio)
+                            SectionHeader("WCAG Contrast Check")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("${String.format("%.1f", ratio)}:1  ($grade)", style = MaterialTheme.typography.labelSmall, color = if (ratio >= 4.5f) AccentCyan else AccentRose)
+                                if (ratio < 4.5f) {
+                                    GlassChip("Auto Fix", false, {
+                                        val fix = ContrastAuditUtil.suggestedTextColor(bg)
+                                        onUpdateNode { it.copy(textStyle = it.textStyle?.copy(colorHex = fix)) }
+                                    })
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         SectionHeader("Reusable Component")
                         GlassChip(
@@ -331,7 +460,7 @@ fun PropertiesPanel(
                         SectionHeader("Text Content")
                         GlassTextField(
                             value = ts.content,
-                            onValueChange = { txt -> onUpdateNode { it.copy(textStyle = ts.copy(content = txt)) } },
+                            onValueChange = { txt -> onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(content = txt)) } },
                             placeholder = "Type text here...",
                             singleLine = false
                         )
@@ -346,9 +475,10 @@ fun PropertiesPanel(
                                     selected = node.typographyTokenId == tok.id,
                                     onClick = {
                                         onUpdateNode {
+                                            val cur = it.textStyle ?: TextStyleData(it.name)
                                             it.copy(
                                                 typographyTokenId = tok.id,
-                                                textStyle = ts.copy(
+                                                textStyle = cur.copy(
                                                     fontFamily = tok.fontFamily,
                                                     fontSize = tok.fontSize,
                                                     fontWeight = tok.fontWeight,
@@ -364,34 +494,52 @@ fun PropertiesPanel(
                     }
 
                     item {
-                        SectionHeader("Font Family")
-                        val fonts = listOf("Space Grotesk", "Inter", "JetBrains Mono", "Serif") + StudioFileManager.listCustomFontNames()
+                        SectionHeader(
+                            title = "Font Family",
+                            trailing = {
+                                GlassChip("+ Import Font", false, { fontImporter.launch(arrayOf("*/*")) }, accent = AccentCyan)
+                            }
+                        )
+                        val fonts = (StudioBuiltInFonts + customFonts).distinct()
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(fonts.distinct()) { fam ->
+                            items(fonts) { fam ->
                                 GlassChip(
                                     label = fam,
                                     selected = ts.fontFamily.equals(fam, ignoreCase = true),
-                                    onClick = { onUpdateNode { it.copy(textStyle = ts.copy(fontFamily = fam)) } }
+                                    onClick = { onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(fontFamily = fam)) } }
                                 )
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        LabeledSlider("Font Size", ts.fontSize, 8f..72f, { v -> onUpdateNode { it.copy(textStyle = ts.copy(fontSize = v, lineHeight = maxOf(ts.lineHeight, v * 1.15f))) } }, "${ts.fontSize.roundToInt()}sp")
-                        LabeledSlider("Line Height", ts.lineHeight, 10f..96f, { v -> onUpdateNode { it.copy(textStyle = ts.copy(lineHeight = v)) } }, "${ts.lineHeight.roundToInt()}sp")
-                        LabeledSlider("Letter Spacing", ts.letterSpacing, -2f..6f, { v -> onUpdateNode { it.copy(textStyle = ts.copy(letterSpacing = v)) } }, String.format("%.1f sp", ts.letterSpacing))
+                        LabeledSlider("Font Size", ts.fontSize, 8f..72f, { v ->
+                            onUpdateNode {
+                                val cur = it.textStyle ?: TextStyleData(it.name)
+                                it.copy(textStyle = cur.copy(fontSize = v, lineHeight = maxOf(cur.lineHeight, v * 1.15f)))
+                            }
+                        }, "${ts.fontSize.roundToInt()}sp")
+                        LabeledSlider("Line Height", ts.lineHeight, 10f..96f, { v ->
+                            onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(lineHeight = v)) }
+                        }, "${ts.lineHeight.roundToInt()}sp")
+                        LabeledSlider("Letter Spacing", ts.letterSpacing, -2f..6f, { v ->
+                            onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(letterSpacing = v)) }
+                        }, String.format("%.1f sp", ts.letterSpacing))
                     }
 
                     item {
                         SectionHeader("Weight & Alignment")
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(400 to "Reg", 500 to "Med", 600 to "Semi", 700 to "Bold").forEach { (w, lbl) ->
-                                GlassChip(lbl, ts.fontWeight == w, { onUpdateNode { it.copy(textStyle = ts.copy(fontWeight = w)) } }, Modifier.weight(1f))
+                            listOf(400 to "Reg", 500 to "Med", 600 to "Semi", 700 to "Bold", 800 to "Black").forEach { (w, lbl) ->
+                                GlassChip(lbl, ts.fontWeight == w, {
+                                    onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(fontWeight = w)) }
+                                }, Modifier.weight(1f))
                             }
                         }
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             TextAlignMode.entries.forEach { al ->
-                                GlassChip(al.name.lowercase().replaceFirstChar { it.uppercase() }, ts.textAlign == al, { onUpdateNode { it.copy(textStyle = ts.copy(textAlign = al)) } }, Modifier.weight(1f))
+                                GlassChip(al.name.lowercase().replaceFirstChar { it.uppercase() }, ts.textAlign == al, {
+                                    onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(textAlign = al)) }
+                                }, Modifier.weight(1f))
                             }
                         }
                         Spacer(Modifier.height(8.dp))
@@ -404,7 +552,7 @@ fun PropertiesPanel(
                                         TextDecorationMode.LINE_THROUGH -> "Strike"
                                     },
                                     ts.decoration == dec,
-                                    { onUpdateNode { it.copy(textStyle = ts.copy(decoration = dec)) } },
+                                    { onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(decoration = dec)) } },
                                     Modifier.weight(1f)
                                 )
                             }
@@ -413,19 +561,19 @@ fun PropertiesPanel(
 
                     item {
                         SectionHeader("Text Color & Background")
-                        ColorPaletteRow(ts.colorHex, { hex -> onUpdateNode { it.copy(textStyle = ts.copy(colorHex = hex)) } }, tokenHexes)
+                        ColorPaletteRow(ts.colorHex, { hex -> onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(colorHex = hex)) } }, tokenHexes)
                         Spacer(Modifier.height(6.dp))
                         Text("Highlight Background (optional)", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                        ColorPaletteRow(ts.backgroundHex, { hex -> onUpdateNode { it.copy(textStyle = ts.copy(backgroundHex = hex)) } }, tokenHexes)
+                        ColorPaletteRow(ts.backgroundHex, { hex -> onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(backgroundHex = hex)) } }, tokenHexes)
                         Spacer(Modifier.height(6.dp))
-                        TogglePropertyRow("Soft Wrap", ts.softWrap) { w -> onUpdateNode { it.copy(textStyle = ts.copy(softWrap = w)) } }
-                        TogglePropertyRow("Text Stroke", ts.strokeEnabled) { e -> onUpdateNode { it.copy(textStyle = ts.copy(strokeEnabled = e)) } }
+                        TogglePropertyRow("Soft Wrap", ts.softWrap) { w -> onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(softWrap = w)) } }
+                        TogglePropertyRow("Text Stroke", ts.strokeEnabled) { e -> onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(strokeEnabled = e)) } }
                         if (ts.strokeEnabled) {
-                            LabeledSlider("Stroke Width", ts.strokeWidth, 0.5f..5f, { v -> onUpdateNode { it.copy(textStyle = ts.copy(strokeWidth = v)) } }, String.format("%.1f", ts.strokeWidth))
+                            LabeledSlider("Stroke Width", ts.strokeWidth, 0.5f..5f, { v -> onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(strokeWidth = v)) } }, String.format("%.1f", ts.strokeWidth))
                         }
-                        TogglePropertyRow("Text Shadow", ts.shadowEnabled) { e -> onUpdateNode { it.copy(textStyle = ts.copy(shadowEnabled = e)) } }
+                        TogglePropertyRow("Text Shadow", ts.shadowEnabled) { e -> onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(shadowEnabled = e)) } }
                         if (ts.shadowEnabled) {
-                            LabeledSlider("Shadow Blur", ts.shadowBlur, 1f..20f, { v -> onUpdateNode { it.copy(textStyle = ts.copy(shadowBlur = v)) } }, "${ts.shadowBlur.roundToInt()}")
+                            LabeledSlider("Shadow Blur", ts.shadowBlur, 1f..20f, { v -> onUpdateNode { it.copy(textStyle = (it.textStyle ?: TextStyleData(it.name)).copy(shadowBlur = v)) } }, "${ts.shadowBlur.roundToInt()}")
                         }
                     }
                 }
@@ -568,7 +716,7 @@ fun PropertiesPanel(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(InteractionActionType.entries) { act ->
                                     GlassChip(act.label, inter.action == act, {
-                                        onUpdateNode { it.copy(interaction = inter.copy(action = act)) }
+                                        onUpdateNode { it.copy(interaction = (it.interaction ?: inter).copy(action = act)) }
                                     })
                                 }
                             }
@@ -588,7 +736,7 @@ fun PropertiesPanel(
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .background(if (sel) AccentCyan.copy(alpha = 0.2f) else SurfaceChip.copy(alpha = 0.6f))
                                                     .border(1.dp, if (sel) AccentCyan else HairlineBorder, RoundedCornerShape(10.dp))
-                                                    .clickable { onUpdateNode { it.copy(interaction = inter.copy(targetFrameId = fr.id)) } }
+                                                    .clickable { onUpdateNode { it.copy(interaction = (it.interaction ?: inter).copy(targetFrameId = fr.id)) } }
                                                     .padding(horizontal = 12.dp, vertical = 10.dp)
                                             ) {
                                                 Text(
@@ -607,7 +755,7 @@ fun PropertiesPanel(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(TransitionType.entries) { tr ->
                                     GlassChip(tr.label, inter.transition == tr, {
-                                        onUpdateNode { it.copy(interaction = inter.copy(transition = tr)) }
+                                        onUpdateNode { it.copy(interaction = (it.interaction ?: inter).copy(transition = tr)) }
                                     })
                                 }
                             }
@@ -616,7 +764,7 @@ fun PropertiesPanel(
                                 "Duration",
                                 inter.durationMs.toFloat(),
                                 80f..900f,
-                                { v -> onUpdateNode { it.copy(interaction = inter.copy(durationMs = v.roundToInt())) } },
+                                { v -> onUpdateNode { it.copy(interaction = (it.interaction ?: inter).copy(durationMs = v.roundToInt())) } },
                                 "${inter.durationMs}ms"
                             )
                         }

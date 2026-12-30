@@ -18,6 +18,7 @@ import com.example.editor.EditorScreen
 import com.example.editor.EditorViewModel
 import com.example.projects.ProjectsHubScreen
 import com.example.prototype.PrototypePlayerScreen
+import com.example.settings.SettingsScreen
 import com.example.ui.theme.PixelForgeTheme
 
 class MainActivity : ComponentActivity() {
@@ -28,13 +29,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            PixelForgeTheme {
-                val context = LocalContext.current
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                val projects by viewModel.projects.collectAsStateWithLifecycle()
-                val assets by viewModel.assets.collectAsStateWithLifecycle()
-                val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val projects by viewModel.projects.collectAsStateWithLifecycle()
+            val assets by viewModel.assets.collectAsStateWithLifecycle()
+            val prefs by viewModel.preferences.collectAsStateWithLifecycle()
 
+            PixelForgeTheme(themeId = prefs.appTheme) {
                 LaunchedEffect(Unit) {
                     viewModel.toast.collect { msg ->
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -49,13 +50,40 @@ class MainActivity : ComponentActivity() {
                     when (screen) {
                         AppScreen.PROJECTS -> ProjectsHubScreen(
                             projects = projects,
+                            aiStatusLabel = if (prefs.aiMode == "CUSTOM_OPENAI" && prefs.aiModel.isNotBlank()) prefs.aiModel.substringAfterLast('/').take(12).uppercase() else "PREVIEW AI",
+                            aiIsLive = prefs.aiMode == "CUSTOM_OPENAI" && prefs.aiBaseUrl.isNotBlank(),
+                            onOpenSettings = { viewModel.navigate(AppScreen.SETTINGS) },
                             onOpenProject = viewModel::openProject,
                             onCreateFromTemplate = viewModel::createFromTemplate,
+                            onCreateCustomCanvas = viewModel::createCustomCanvas,
                             onDuplicateProject = viewModel::duplicateProject,
                             onRenameProject = viewModel::renameProject,
                             onDeleteProject = viewModel::deleteProject,
                             onExportProjectJson = { pid -> viewModel.exportProjectJson(context, pid) },
                             onImportProjectJson = viewModel::importProjectJson,
+                            onToast = viewModel::emitToast
+                        )
+
+                        AppScreen.SETTINGS -> SettingsScreen(
+                            preferences = prefs,
+                            projectCount = projects.size,
+                            assetCount = assets.size,
+                            onBack = { viewModel.navigate(AppScreen.PROJECTS) },
+                            onSaveAiConfig = viewModel::saveAiConfig,
+                            onSaveFetchedModels = viewModel::saveFetchedModels,
+                            onSetAppTheme = viewModel::setAppTheme,
+                            onToggleGrid = viewModel::toggleGrid,
+                            onToggleSnap = viewModel::toggleSnap,
+                            onToggleRulers = viewModel::toggleRulers,
+                            onToggleSmartGuides = viewModel::toggleSmartGuides,
+                            onToggleFrameLabels = viewModel::toggleFrameLabels,
+                            onToggleAutoSave = viewModel::toggleAutoSave,
+                            onSetGridSize = viewModel::setGridSize,
+                            onSetGridStyle = viewModel::setGridStyle,
+                            onSetCanvasBg = viewModel::setCanvasBgHex,
+                            onSetDefaultExport = viewModel::setDefaultExport,
+                            onClearCache = viewModel::clearBitmapCache,
+                            onResetAll = viewModel::resetAllPreferences,
                             onToast = viewModel::emitToast
                         )
 
