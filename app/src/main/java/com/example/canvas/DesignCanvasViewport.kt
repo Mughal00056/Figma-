@@ -101,10 +101,18 @@ fun DesignCanvasViewport(
     val rulerPx = if (showRulers) rulerDp.value * density else 0f
 
     var smartGuides by remember { mutableStateOf<List<SmartGuideLine>>(emptyList()) }
-    val bgColor = remember(canvasBgHex) { parseHexColor(canvasBgHex, CanvasCharcoal) }
-    val gridInk = remember(bgColor) {
+    val isCheckerLight = canvasBgHex == "CHECKER_LIGHT"
+    val isCheckerDark = canvasBgHex == "CHECKER_DARK"
+    val bgColor = remember(canvasBgHex) {
+        when (canvasBgHex) {
+            "CHECKER_LIGHT" -> Color(0xFFE5E7EB)
+            "CHECKER_DARK" -> Color(0xFF1F2430)
+            else -> parseHexColor(canvasBgHex, CanvasCharcoal)
+        }
+    }
+    val gridInk = remember(bgColor, isCheckerLight) {
         val lum = 0.2126f * bgColor.red + 0.7152f * bgColor.green + 0.0722f * bgColor.blue
-        if (lum > 0.55f) Color.Black else Color.White
+        if (isCheckerLight || lum > 0.55f) Color.Black else Color.White
     }
 
     Box(
@@ -171,8 +179,30 @@ fun DesignCanvasViewport(
                     )
                 }
         ) {
-            // Adaptive dot grid + guides canvas
+            // Adaptive grid + optional transparency checkerboard canvas
             Canvas(modifier = Modifier.fillMaxSize()) {
+                if (isCheckerLight || isCheckerDark) {
+                    val cell = (16f * density).coerceAtLeast(10f)
+                    val c1 = if (isCheckerLight) Color(0xFFFFFFFF) else Color(0xFF282D3B)
+                    val c2 = if (isCheckerLight) Color(0xFFD9DEE6) else Color(0xFF1B1F2A)
+                    var y = 0f
+                    var row = 0
+                    while (y < size.height) {
+                        var x = 0f
+                        var col = 0
+                        while (x < size.width) {
+                            drawRect(
+                                color = if ((row + col) % 2 == 0) c1 else c2,
+                                topLeft = Offset(x, y),
+                                size = androidx.compose.ui.geometry.Size(cell, cell)
+                            )
+                            x += cell
+                            col++
+                        }
+                        y += cell
+                        row++
+                    }
+                }
                 if (showGrid) {
                     val stepWorld = when {
                         zoom < 0.35f -> gridSize * 8f

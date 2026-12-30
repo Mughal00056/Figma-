@@ -12,6 +12,7 @@ import com.example.canvas.SmartGuideLine
 import com.example.canvas.computeSmartGuides
 import com.example.codegenerator.GeneratedFile
 import com.example.core.layout.AutoLayoutEngine
+import com.example.core.model.BlendModeType
 import com.example.core.model.CodeFormat
 import com.example.core.model.ColorToken
 import com.example.core.model.CommentPin
@@ -699,6 +700,91 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         doc.updateActivePage { p ->
             p.copy(nodes = p.nodes.mapValues { it.value.copy(locked = false) })
         }
+    }
+
+    fun setSelectedOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(0f, 1f)
+        val selIds = _uiState.value.selectedIds
+        if (selIds.isEmpty()) return
+        _uiState.value = _uiState.value.copy(
+            document = _uiState.value.document.updateActivePage { page ->
+                val map = page.nodes.toMutableMap()
+                selIds.forEach { id ->
+                    map[id]?.let { n -> map[id] = n.copy(opacity = clamped) }
+                }
+                page.copy(nodes = map)
+            }
+        )
+        scheduleAutoSave()
+    }
+
+    fun setSelectedBlendMode(mode: BlendModeType) {
+        updateSelectedNode { it.copy(blendMode = mode) }
+    }
+
+    fun toggleSelectedClipping() {
+        val sel = getSelectedNode() ?: return
+        val targetId = if (sel.type.isContainer || sel.childrenIds.isNotEmpty()) sel.id else sel.parentId ?: sel.id
+        mutateDocument { doc ->
+            doc.updateActivePage { p ->
+                val n = p.nodes[targetId] ?: return@updateActivePage p
+                p.copy(nodes = p.nodes + (targetId to n.copy(clipContent = !n.clipContent)))
+            }
+        }
+        emitToast(if (!sel.clipContent) "Clipping enabled" else "Clipping disabled")
+    }
+
+    fun toggleSelectedFlipX() {
+        updateSelectedNode { it.copy(flipX = !it.flipX) }
+    }
+
+    fun toggleSelectedFlipY() {
+        updateSelectedNode { it.copy(flipY = !it.flipY) }
+    }
+
+    fun invertSelectedColors() {
+        fun invertHex(hex: String): String {
+            val clean = hex.trim().removePrefix("#")
+            if (clean.length != 6 && clean.length != 8) return hex
+            return runCatching {
+                val offset = if (clean.length == 8) 2 else 0
+                val alpha = if (clean.length == 8) clean.substring(0, 2) else ""
+                val r = 255 - clean.substring(offset, offset + 2).toInt(16)
+                val g = 255 - clean.substring(offset + 2, offset + 4).toInt(16)
+                val b = 255 - clean.substring(offset + 4, offset + 6).toInt(16)
+                String.format("#%s%02X%02X%02X", alpha, r, g, b)
+            }.getOrDefault(hex)
+        }
+        updateSelectedNode { n ->
+            n.copy(
+                fill = n.fill.copy(
+                    colorHex = invertHex(n.fill.colorHex),
+                    gradientStartHex = invertHex(n.fill.gradientStartHex),
+                    gradientEndHex = invertHex(n.fill.gradientEndHex)
+                ),
+                textStyle = n.textStyle?.copy(colorHex = invertHex(n.textStyle.colorHex))
+            )
+        }
+        emitToast("Colors inverted")
+    }
+
+    fun centerSelectedInParent() {
+        alignSelected("hcenter")
+        alignSelected("vcenter")
+        emitToast("Centered layer")
+    }
+
+    fun clearSelectedFill() {
+        updateSelectedNode { n ->
+            n.copy(fill = n.fill.copy(type = FillType.NONE))
+        }
+        emitToast("Cleared fill")
+    }
+
+    fun insertPhotoLayer(filePath: String, name: String) {
+        insertNode(type = NodeType.IMAGE, imageKey = filePath)
+        val createdId = _uiState.value.selectedIds.firstOrNull() ?: return
+        renameNode(createdId, name.substringBeforeLast('.').take(24).ifBlank { "Photo Layer" })
     }
 
     private fun reorderNodeExtreme(id: String, toFront: Boolean) = mutateDocument { doc ->

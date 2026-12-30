@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -85,8 +86,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.ai.AiStudioPanel
 import com.example.assets.AssetsPanel
 import com.example.canvas.DesignCanvasViewport
@@ -214,7 +217,9 @@ fun EditorScreen(
                     // Left docked glass panel
                     GlassContainer(
                         shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.width(268.dp).fillMaxHeight()
+                        modifier = Modifier
+                            .width(if (landscapeLeftTab == 0) 312.dp else 268.dp)
+                            .fillMaxHeight()
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             LazyRow(
@@ -232,6 +237,7 @@ fun EditorScreen(
                                     0 -> LayersPanel(
                                         document = uiState.document,
                                         selectedIds = uiState.selectedIds,
+                                        canvasBgHex = preferences.canvasBgHex,
                                         onSelectPage = vm::selectPage,
                                         onAddPage = vm::addPage,
                                         onDeletePage = vm::deletePage,
@@ -248,9 +254,22 @@ fun EditorScreen(
                                         onSendToBack = vm::sendToBack,
                                         onRenameNode = vm::renameNode,
                                         onSelectAll = vm::selectAllLayers,
+                                        onClearSelection = { vm.selectNode(null) },
                                         onShowAll = vm::showAllLayers,
                                         onUnlockAll = vm::unlockAllLayers,
-                                        onSetColorTag = vm::setNodeColorTag
+                                        onSetColorTag = vm::setNodeColorTag,
+                                        onSetOpacity = vm::setSelectedOpacity,
+                                        onSetBlendMode = vm::setSelectedBlendMode,
+                                        onToggleClipping = vm::toggleSelectedClipping,
+                                        onFlipX = vm::toggleSelectedFlipX,
+                                        onFlipY = vm::toggleSelectedFlipY,
+                                        onInvertColors = vm::invertSelectedColors,
+                                        onCenterSelected = vm::centerSelectedInParent,
+                                        onClearFill = vm::clearSelectedFill,
+                                        onSetCanvasBg = vm::setCanvasBgHex,
+                                        onAddNodeType = { vm.insertNode(it) },
+                                        onInsertPhoto = vm::insertPhotoLayer,
+                                        onOpenEffects = { vm.emitToast("Adjust Shadow & Blur in Inspector →") }
                                     )
                                     1 -> ComponentsPanel(
                                         document = uiState.document,
@@ -517,8 +536,14 @@ fun EditorScreen(
                         }
                     }
                     item {
-                        ToolbarTabButton(Icons.Default.Layers, "Layers", uiState.activeDrawer == StudioDrawer.LAYERS) {
-                            vm.setDrawer(StudioDrawer.LAYERS)
+                        LayersCountToolbarButton(
+                            count = uiState.document.activePage.nodes.size,
+                            selected = uiState.activeDrawer == StudioDrawer.LAYERS
+                        ) {
+                            vm.setDrawer(
+                                if (uiState.activeDrawer == StudioDrawer.LAYERS) StudioDrawer.NONE
+                                else StudioDrawer.LAYERS
+                            )
                         }
                     }
                     item {
@@ -571,12 +596,13 @@ fun EditorScreen(
                     shape = RoundedCornerShape(26.dp),
                     elevated = true,
                     borderColor = HairlineBorder,
-                    modifier = Modifier.fillMaxWidth().height(420.dp)
+                    modifier = Modifier.fillMaxWidth().height(470.dp)
                 ) {
                     when (uiState.activeDrawer) {
                         StudioDrawer.LAYERS -> LayersPanel(
                             document = uiState.document,
                             selectedIds = uiState.selectedIds,
+                            canvasBgHex = preferences.canvasBgHex,
                             onSelectPage = vm::selectPage,
                             onAddPage = vm::addPage,
                             onDeletePage = vm::deletePage,
@@ -593,9 +619,22 @@ fun EditorScreen(
                             onSendToBack = vm::sendToBack,
                             onRenameNode = vm::renameNode,
                             onSelectAll = vm::selectAllLayers,
+                            onClearSelection = { vm.selectNode(null) },
                             onShowAll = vm::showAllLayers,
                             onUnlockAll = vm::unlockAllLayers,
                             onSetColorTag = vm::setNodeColorTag,
+                            onSetOpacity = vm::setSelectedOpacity,
+                            onSetBlendMode = vm::setSelectedBlendMode,
+                            onToggleClipping = vm::toggleSelectedClipping,
+                            onFlipX = vm::toggleSelectedFlipX,
+                            onFlipY = vm::toggleSelectedFlipY,
+                            onInvertColors = vm::invertSelectedColors,
+                            onCenterSelected = vm::centerSelectedInParent,
+                            onClearFill = vm::clearSelectedFill,
+                            onSetCanvasBg = vm::setCanvasBgHex,
+                            onAddNodeType = { vm.insertNode(it) },
+                            onInsertPhoto = vm::insertPhotoLayer,
+                            onOpenEffects = { vm.setDrawer(StudioDrawer.PROPERTIES) },
                             onClose = { vm.setDrawer(StudioDrawer.NONE) }
                         )
                         StudioDrawer.PROPERTIES -> PropertiesPanel(
@@ -876,6 +915,98 @@ private fun ToolbarTabButton(
             label,
             style = MaterialTheme.typography.labelSmall,
             color = if (selected) TextPrimary else TextMuted
+        )
+    }
+}
+
+@Composable
+private fun LayersCountToolbarButton(
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = LocalStudioPalette.current
+    val badgeText = if (count > 99) "99+" else count.toString()
+    Column(
+        modifier = Modifier
+            .testTag("toolbar_layers_count_button")
+            .widthIn(min = 48.dp)
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .background(
+                    if (selected) palette.primary.copy(alpha = 0.28f) else Color.Transparent,
+                    RoundedCornerShape(9.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(modifier = Modifier.size(22.dp)) {
+                // Back stacked card 2
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .align(Alignment.BottomEnd)
+                        .background(
+                            if (selected) palette.primaryBright.copy(alpha = 0.55f) else palette.textMuted.copy(alpha = 0.55f),
+                            RoundedCornerShape(2.dp)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = palette.panel.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(2.dp)
+                        )
+                )
+                // Back stacked card 1
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .align(Alignment.Center)
+                        .background(
+                            if (selected) palette.primaryBright.copy(alpha = 0.8f) else palette.textSecondary.copy(alpha = 0.8f),
+                            RoundedCornerShape(2.dp)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = palette.panel.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(2.dp)
+                        )
+                )
+                // Front layer card with live count
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .align(Alignment.TopStart)
+                        .background(
+                            if (selected) Color.White else palette.textPrimary,
+                            RoundedCornerShape(2.dp)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) palette.primary else palette.panel,
+                            shape = RoundedCornerShape(2.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = badgeText,
+                        color = if (selected) palette.primary else palette.panel,
+                        fontSize = if (badgeText.length >= 3) 6.sp else if (badgeText.length == 2) 8.sp else 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Text(
+            text = "Layers",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) palette.textPrimary else palette.textMuted
         )
     }
 }
