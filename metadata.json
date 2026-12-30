@@ -1,0 +1,6 @@
+{
+  "name": "PixelForge Studio",
+  "description": "Mobile-first UI design editor, auto-layout studio, prototype player, and multi-framework UI-to-code generator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
