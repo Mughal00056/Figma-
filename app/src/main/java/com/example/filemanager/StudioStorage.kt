@@ -15,6 +15,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.R
+import com.example.memory_manager.AdaptiveMemoryManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -52,7 +53,8 @@ data class EditorPreferences(
     val aiMaxTokens: Int = 1200,
     val aiSystemPrompt: String = "You are an expert mobile UI/UX designer. Keep answers concise, modern, and actionable.",
     val aiFetchedModels: List<String> = emptyList(),
-    val lastSelectedFont: String = "Space Grotesk"
+    val lastSelectedFont: String = "Space Grotesk",
+    val ramProfile: String = "auto" // auto, low, balanced, advanced, high
 )
 
 class EditorPreferencesManager(private val context: Context) {
@@ -81,6 +83,7 @@ class EditorPreferencesManager(private val context: Context) {
     private val keyAiSysPrompt = stringPreferencesKey("ai_sys_prompt")
     private val keyAiFetchedModels = stringPreferencesKey("ai_fetched_models")
     private val keyLastFont = stringPreferencesKey("last_selected_font")
+    private val keyRamProfile = stringPreferencesKey("ram_profile")
 
     val preferences: Flow<EditorPreferences> = context.studioPrefsDataStore.data.map { p ->
         val rawModels = p[keyAiFetchedModels].orEmpty()
@@ -109,7 +112,8 @@ class EditorPreferencesManager(private val context: Context) {
             aiMaxTokens = p[keyAiMaxTokens] ?: 1200,
             aiSystemPrompt = p[keyAiSysPrompt] ?: "You are an expert mobile UI/UX designer. Keep answers concise, modern, and actionable.",
             aiFetchedModels = if (rawModels.isBlank()) emptyList() else rawModels.split("\n").filter { it.isNotBlank() },
-            lastSelectedFont = p[keyLastFont] ?: "Space Grotesk"
+            lastSelectedFont = p[keyLastFont] ?: "Space Grotesk",
+            ramProfile = p[keyRamProfile] ?: "auto"
         )
     }
 
@@ -168,6 +172,10 @@ class EditorPreferencesManager(private val context: Context) {
         context.studioPrefsDataStore.edit { it[keyLastFont] = font }
     }
 
+    suspend fun setRamProfile(profileId: String) {
+        context.studioPrefsDataStore.edit { it[keyRamProfile] = profileId }
+    }
+
     suspend fun saveAiConfig(
         mode: String,
         providerPreset: String,
@@ -210,12 +218,31 @@ class EditorPreferencesManager(private val context: Context) {
  */
 object BitmapMemoryCache {
     private val maxKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(8192)
-    private val cacheSizeKb = (maxKb / 8).coerceIn(2048, 32768)
+    private val initialCacheSizeKb = (maxKb / 8).coerceIn(2048, 32768)
 
-    private val lru = object : LruCache<String, Bitmap>(cacheSizeKb) {
-        override fun sizeOf(key: String, bitmap: Bitmap): Int = bitmap.byteCount / 1024
+    private val lru = object : LruCache<String, Bitmap>(initialCacheSizeKb) {
+        override fun sizeOf(key: String, bitmap: Bitmap): Int = (bitmap.byteCount / 1024).coerceAtLeast(1)
     }
 
+    init {
+        AdaptiveMemoryManager.attachCacheHooks(
+            onResizeKb = { newLimitKb ->
+                runCatching { lru.resize(newLimitKb.coerceIn(2048, 65536)) }
+            },
+            onTrimFraction = { fraction ->
+                when {
+                    fraction >= 0.95f -> lru.evictAll()
+                    fraction > 0f -> {
+                        val target = (lru.size() * (1f - fraction)).toInt().coerceAtLeast(0)
+                        runCatching { lru.trimToSize(target) }
+                    }
+                }
+            }
+        )
+    }
+
+    fun usedKb(): Int = lru.size()
+    fun limitKb(): Int = lru.maxSize()
     fun get(key: String): Bitmap? = lru.get(key)
     fun put(key: String, bitmap: Bitmap) {
         if (!bitmap.isRecycled) lru.put(key, bitmap)
@@ -223,17 +250,18 @@ object BitmapMemoryCache {
 
     fun clear() = lru.evictAll()
 
-    fun loadOptimized(context: Context, assetKey: String, maxDim: Int = 1024): Bitmap? {
-        val cacheKey = "${assetKey}_$maxDim"
+    fun loadOptimized(context: Context, assetKey: String, maxDim: Int = AdaptiveMemoryManager.recommendedPreviewDim()): Bitmap? {
+        val adaptiveDim = minOf(maxDim, AdaptiveMemoryManager.recommendedPreviewDim()).coerceAtLeast(128)
+        val cacheKey = "${assetKey}_$adaptiveDim"
         lru.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return it }
 
         val bmp = when (assetKey) {
-            "sample_gradient" -> decodeResourceSampled(context, R.drawable.img_asset_sample_gradient, maxDim)
-            "sample_product" -> decodeResourceSampled(context, R.drawable.img_asset_sample_product, maxDim)
-            "sample_hero" -> decodeResourceSampled(context, R.drawable.img_studio_hero, maxDim)
+            "sample_gradient" -> decodeResourceSampled(context, R.drawable.img_asset_sample_gradient, adaptiveDim)
+            "sample_product" -> decodeResourceSampled(context, R.drawable.img_asset_sample_product, adaptiveDim)
+            "sample_hero" -> decodeResourceSampled(context, R.drawable.img_studio_hero, adaptiveDim)
             else -> {
                 val f = File(assetKey)
-                if (f.exists()) decodeFileSampled(f.absolutePath, maxDim) else null
+                if (f.exists()) decodeFileSampled(f.absolutePath, adaptiveDim) else null
             }
         }
         if (bmp != null) lru.put(cacheKey, bmp)

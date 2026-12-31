@@ -6,16 +6,21 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -31,12 +36,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.vector_engine.VectorEngine
 import com.example.core.layout.AutoLayoutEngine
 import com.example.core.model.DesignDocument
 import com.example.core.model.DesignNode
@@ -93,6 +101,7 @@ fun DesignCanvasViewport(
     onAddGuide: (isHorizontal: Boolean, worldPos: Float) -> Unit,
     onDropCommentAt: (worldX: Float, worldY: Float) -> Unit = { _, _ -> },
     onClickCommentPin: () -> Unit = {},
+    onCommitVectorNode: (DesignNode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val page = document.activePage
@@ -101,6 +110,9 @@ fun DesignCanvasViewport(
     val rulerPx = if (showRulers) rulerDp.value * density else 0f
 
     var smartGuides by remember { mutableStateOf<List<SmartGuideLine>>(emptyList()) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val penPoints = remember { mutableStateListOf<Offset>() }
+    val pencilPoints = remember { mutableStateListOf<Offset>() }
     val isCheckerLight = canvasBgHex == "CHECKER_LIGHT"
     val isCheckerDark = canvasBgHex == "CHECKER_DARK"
     val bgColor = remember(canvasBgHex) {
@@ -119,6 +131,7 @@ fun DesignCanvasViewport(
         modifier = modifier
             .fillMaxSize()
             .background(bgColor)
+            .onSizeChanged { viewportSize = it }
     ) {
         // 1. Background Grid + Pan/Zoom + Tap gesture layer
         Box(
@@ -144,6 +157,25 @@ fun DesignCanvasViewport(
                         onTap = { tapOffset ->
                             val worldX = (tapOffset.x - pan.x) / (zoom * density)
                             val worldY = (tapOffset.y - pan.y) / (zoom * density)
+                            if (activeTool == EditorTool.PEN) {
+                                val sx = if (snapToGrid) (worldX / gridSize).roundToInt() * gridSize.toFloat() else worldX
+                                val sy = if (snapToGrid) (worldY / gridSize).roundToInt() * gridSize.toFloat() else worldY
+                                val pt = Offset(sx, sy)
+                                // Close path if tapping near the first anchor point
+                                if (penPoints.size >= 3) {
+                                    val first = penPoints.first()
+                                    val dist = kotlin.math.hypot(pt.x - first.x, pt.y - first.y)
+                                    if (dist < (22f / zoom.coerceAtLeast(0.4f))) {
+                                        VectorEngine.buildPenNode(penPoints.toList(), closed = true)?.let {
+                                            onCommitVectorNode(it.node)
+                                        }
+                                        penPoints.clear()
+                                        return@detectTapGestures
+                                    }
+                                }
+                                penPoints.add(pt)
+                                return@detectTapGestures
+                            }
                             if (activeTool == EditorTool.COMMENT) {
                                 onDropCommentAt(worldX, worldY)
                                 return@detectTapGestures
@@ -163,7 +195,7 @@ fun DesignCanvasViewport(
                                 onCanvasCreateAt(sx, sy)
                                 return@detectTapGestures
                             }
-                            if (activeTool == EditorTool.HAND) return@detectTapGestures
+                            if (activeTool == EditorTool.HAND || activeTool == EditorTool.PENCIL) return@detectTapGestures
                             val hit = hitTestNode(page, worldX, worldY)
                             onSelectNode(hit?.id, false)
                         },
@@ -278,14 +310,34 @@ fun DesignCanvasViewport(
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
                     }
             ) {
+                // Viewport culling bounds (with generous margin for shadows/labels)
+                val hasBounds = viewportSize.width > 0 && viewportSize.height > 0
+                val padWorld = 180f / zoom.coerceAtLeast(0.25f)
+                val visMinX = if (hasBounds) (-pan.x) / (zoom * density) - padWorld else -99999f
+                val visMinY = if (hasBounds) (-pan.y) / (zoom * density) - padWorld else -99999f
+                val visMaxX = if (hasBounds) (viewportSize.width - pan.x) / (zoom * density) + padWorld else 99999f
+                val visMaxY = if (hasBounds) (viewportSize.height - pan.y) / (zoom * density) + padWorld else 99999f
+
                 page.rootIds.forEach { rootId ->
                     val frame = page.nodes[rootId] ?: return@forEach
                     if (!frame.visible) return@forEach
+                    val isSelected = selectedIds.contains(frame.id)
+                    val inView = isSelected || (
+                        frame.x + frame.width >= visMinX &&
+                            frame.x <= visMaxX &&
+                            frame.y + frame.height >= visMinY &&
+                            frame.y <= visMaxY
+                        )
+                    if (!inView) return@forEach
 
                     // Frame name badge floating above artboard
                     if (showFrameLabels) {
                         Text(
-                            text = if (frame.isOverlay) "◈ ${frame.name} (Overlay)" else frame.name,
+                            text = when {
+                                frame.isSection -> "▣ ${frame.name}"
+                                frame.isOverlay -> "◈ ${frame.name} (Overlay)"
+                                else -> frame.name
+                            },
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = (11f / zoom.coerceAtLeast(0.45f)).coerceIn(10f, 22f).sp,
                             color = if (selectedIds.contains(frame.id)) AccentVioletBright else TextMuted,
@@ -402,6 +454,141 @@ fun DesignCanvasViewport(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Freehand Pencil drawing overlay (captures drags only when PENCIL tool is active)
+        if (activeTool == EditorTool.PENCIL) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(zoom, pan, density) {
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                pencilPoints.clear()
+                                pencilPoints.add(Offset((start.x - pan.x) / (zoom * density), (start.y - pan.y) / (zoom * density)))
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val wp = Offset((change.position.x - pan.x) / (zoom * density), (change.position.y - pan.y) / (zoom * density))
+                                val last = pencilPoints.lastOrNull()
+                                if (last == null || kotlin.math.hypot(wp.x - last.x, wp.y - last.y) >= 2.5f) {
+                                    pencilPoints.add(wp)
+                                }
+                            },
+                            onDragEnd = {
+                                if (pencilPoints.size >= 2) {
+                                    VectorEngine.buildPencilNode(pencilPoints.toList())?.let {
+                                        onCommitVectorNode(it.node)
+                                    }
+                                }
+                                pencilPoints.clear()
+                            },
+                            onDragCancel = { pencilPoints.clear() }
+                        )
+                    }
+            ) {
+                if (pencilPoints.size >= 2) {
+                    val p = Path().apply {
+                        moveTo(pencilPoints[0].x * zoom * density + pan.x, pencilPoints[0].y * zoom * density + pan.y)
+                        for (i in 1 until pencilPoints.size) {
+                            lineTo(pencilPoints[i].x * zoom * density + pan.x, pencilPoints[i].y * zoom * density + pan.y)
+                        }
+                    }
+                    drawPath(p, color = AccentCyan, style = Stroke(width = 3.5f * density / 2f, cap = StrokeCap.Round))
+                }
+            }
+        }
+
+        // Pen tool live Bezier anchor overlay & Finish/Close/Clear controls
+        if (activeTool == EditorTool.PEN && penPoints.isNotEmpty()) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val screenPts = penPoints.map { Offset(it.x * zoom * density + pan.x, it.y * zoom * density + pan.y) }
+                if (screenPts.size >= 2) {
+                    val p = Path().apply {
+                        moveTo(screenPts[0].x, screenPts[0].y)
+                        for (i in 1 until screenPts.lastIndex) {
+                            val midX = (screenPts[i].x + screenPts[i + 1].x) * 0.5f
+                            val midY = (screenPts[i].y + screenPts[i + 1].y) * 0.5f
+                            quadraticTo(screenPts[i].x, screenPts[i].y, midX, midY)
+                        }
+                        lineTo(screenPts.last().x, screenPts.last().y)
+                    }
+                    drawPath(p, color = AccentVioletBright, style = Stroke(width = 3f, cap = StrokeCap.Round))
+                }
+                screenPts.forEachIndexed { idx, pt ->
+                    drawCircle(
+                        color = if (idx == 0) AccentCyan else Color.White,
+                        radius = if (idx == 0) 7f else 5.5f,
+                        center = pt
+                    )
+                    drawCircle(
+                        color = AccentViolet,
+                        radius = if (idx == 0) 7f else 5.5f,
+                        center = pt,
+                        style = Stroke(width = 2f)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 160.dp)
+                    .background(PanelObsidian.copy(alpha = 0.92f), RoundedCornerShape(20.dp))
+                    .border(1.dp, AccentVioletBright.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${penPoints.size} pts",
+                    fontSize = 11.sp,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    color = TextMuted,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AccentViolet)
+                        .clickable {
+                            VectorEngine.buildPenNode(penPoints.toList(), closed = false)?.let {
+                                onCommitVectorNode(it.node)
+                            }
+                            penPoints.clear()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("Open Path", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+                if (penPoints.size >= 3) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AccentCyan)
+                            .clickable {
+                                VectorEngine.buildPenNode(penPoints.toList(), closed = true)?.let {
+                                    onCommitVectorNode(it.node)
+                                }
+                                penPoints.clear()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Close", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.Black)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { penPoints.clear() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text("Clear", fontSize = 11.sp, color = TextPrimary)
                 }
             }
         }

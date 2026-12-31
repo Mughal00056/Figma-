@@ -93,15 +93,55 @@ object AutoLayoutEngine {
                 currentY += child.margin.top + h + child.margin.bottom + effectiveGap
             }
 
-            val newParentWidth = if (al.widthSizing == SizingMode.HUG) {
-                (maxChildW + padL + padR).coerceAtLeast(48f)
-            } else parent.width
+            val newParentWidth = clampAxis(
+                if (al.widthSizing == SizingMode.HUG) (maxChildW + padL + padR).coerceAtLeast(48f) else parent.width,
+                al.minWidth, al.maxWidth
+            )
+            val clampedParentHeight = clampAxis(newParentHeight, al.minHeight, al.maxHeight)
 
-            nodes[parent.id] = parent.copy(width = newParentWidth, height = newParentHeight)
+            nodes[parent.id] = parent.copy(width = newParentWidth, height = clampedParentHeight)
         } else {
-            // HORIZONTAL
+            // HORIZONTAL (with optional wrap)
             val contentW = (parent.width - padL - padR).coerceAtLeast(1f)
             val contentH = (parent.height - padT - padB).coerceAtLeast(1f)
+
+            if (al.wrap) {
+                var cursorX = padL
+                var cursorY = padT
+                var rowMaxH = 0f
+                var maxRowW = 0f
+                children.forEach { child ->
+                    val cw = clampAxis(child.width, child.autoLayout.minWidth, child.autoLayout.maxWidth)
+                    val ch = clampAxis(child.height, child.autoLayout.minHeight, child.autoLayout.maxHeight)
+                    val itemW = child.margin.left + cw + child.margin.right
+                    if (cursorX > padL && cursorX + itemW > padL + contentW) {
+                        maxRowW = maxOf(maxRowW, cursorX - gap - padL)
+                        cursorX = padL
+                        cursorY += rowMaxH + gap
+                        rowMaxH = 0f
+                    }
+                    nodes[child.id] = child.copy(
+                        x = cursorX + child.margin.left,
+                        y = cursorY + child.margin.top,
+                        width = cw,
+                        height = ch
+                    )
+                    cursorX += itemW + gap
+                    rowMaxH = maxOf(rowMaxH, child.margin.top + ch + child.margin.bottom)
+                }
+                maxRowW = maxOf(maxRowW, (cursorX - gap - padL).coerceAtLeast(0f))
+                val totalH = (cursorY + rowMaxH - padT).coerceAtLeast(0f)
+                val newW = clampAxis(
+                    if (al.widthSizing == SizingMode.HUG) (maxRowW + padL + padR).coerceAtLeast(48f) else parent.width,
+                    al.minWidth, al.maxWidth
+                )
+                val newH = clampAxis(
+                    if (al.heightSizing == SizingMode.HUG) (totalH + padT + padB).coerceAtLeast(24f) else parent.height,
+                    al.minHeight, al.maxHeight
+                )
+                nodes[parent.id] = parent.copy(width = newW, height = newH)
+                return
+            }
 
             val fixedWidthSum = children.filter { it.autoLayout.widthSizing != SizingMode.FILL }
                 .sumOf { (it.width + it.margin.left + it.margin.right).toDouble() }.toFloat()
@@ -111,14 +151,16 @@ object AutoLayoutEngine {
             val fillWidth = if (fillCount > 0) remainingForFill / fillCount else 0f
 
             val laidOutWidths = children.map { c ->
-                if (c.autoLayout.widthSizing == SizingMode.FILL && al.widthSizing != SizingMode.HUG) fillWidth
+                val raw = if (c.autoLayout.widthSizing == SizingMode.FILL && al.widthSizing != SizingMode.HUG) fillWidth
                 else c.width
+                clampAxis(raw, c.autoLayout.minWidth, c.autoLayout.maxWidth)
             }
 
             val totalChildrenW = laidOutWidths.sum() + children.sumOf { (it.margin.left + it.margin.right).toDouble() }.toFloat() + totalGap
-            val newParentWidth = if (al.widthSizing == SizingMode.HUG) {
-                (totalChildrenW + padL + padR).coerceAtLeast(48f)
-            } else parent.width
+            val newParentWidth = clampAxis(
+                if (al.widthSizing == SizingMode.HUG) (totalChildrenW + padL + padR).coerceAtLeast(48f) else parent.width,
+                al.minWidth, al.maxWidth
+            )
 
             val effectiveContentW = (newParentWidth - padL - padR).coerceAtLeast(1f)
             var currentX = padL + when (al.mainAxisAlign) {
@@ -133,11 +175,12 @@ object AutoLayoutEngine {
             var maxChildH = 0f
             children.forEachIndexed { idx, child ->
                 val w = laidOutWidths[idx]
-                val h = when {
+                val rawH = when {
                     al.crossAxisAlign == CrossAxisAlign.STRETCH || child.autoLayout.heightSizing == SizingMode.FILL ->
                         (contentH - child.margin.top - child.margin.bottom).coerceAtLeast(12f)
                     else -> child.height
                 }
+                val h = clampAxis(rawH, child.autoLayout.minHeight, child.autoLayout.maxHeight)
                 maxChildH = maxOf(maxChildH, h + child.margin.top + child.margin.bottom)
                 val y = when (al.crossAxisAlign) {
                     CrossAxisAlign.START, CrossAxisAlign.STRETCH -> padT + child.margin.top
@@ -149,12 +192,20 @@ object AutoLayoutEngine {
                 currentX += child.margin.left + w + child.margin.right + effectiveGap
             }
 
-            val newParentHeight = if (al.heightSizing == SizingMode.HUG) {
-                (maxChildH + padT + padB).coerceAtLeast(24f)
-            } else parent.height
+            val newParentHeight = clampAxis(
+                if (al.heightSizing == SizingMode.HUG) (maxChildH + padT + padB).coerceAtLeast(24f) else parent.height,
+                al.minHeight, al.maxHeight
+            )
 
             nodes[parent.id] = parent.copy(width = newParentWidth, height = newParentHeight)
         }
+    }
+
+    private fun clampAxis(value: Float, minVal: Float, maxVal: Float): Float {
+        var v = value
+        if (minVal > 0f) v = maxOf(v, minVal)
+        if (maxVal > 0f) v = minOf(v, maxVal)
+        return v
     }
 
     /**

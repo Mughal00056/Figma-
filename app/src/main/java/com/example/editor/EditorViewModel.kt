@@ -39,10 +39,16 @@ import com.example.database.AssetEntity
 import com.example.database.ProjectEntity
 import com.example.database.StudioRepository
 import com.example.export.ExportEngine
+import com.example.core.model.DesignVariable
+import com.example.core.model.VariableCollection
+import com.example.core.model.VariableType
 import com.example.filemanager.BitmapMemoryCache
 import com.example.filemanager.EditorPreferences
 import com.example.filemanager.EditorPreferencesManager
 import com.example.filemanager.StudioFileManager
+import com.example.memory_manager.AdaptiveMemoryManager
+import com.example.vector_engine.BooleanOpType
+import com.example.vector_engine.VectorEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -60,7 +66,7 @@ import kotlin.math.roundToInt
 
 enum class AppScreen { PROJECTS, SETTINGS, EDITOR, CODE_PREVIEW, PROTOTYPE }
 
-enum class StudioDrawer { NONE, LAYERS, PROPERTIES, COMPONENTS, ASSETS, AI, REVIEW, EXPORT }
+enum class StudioDrawer { NONE, LAYERS, PROPERTIES, COMPONENTS, VARIABLES, ASSETS, AI, REVIEW, EXPORT }
 
 data class EditorUiState(
     val screen: AppScreen = AppScreen.PROJECTS,
@@ -162,6 +168,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun setGridStyle(style: String) = viewModelScope.launch { prefsManager.setGridStyle(style) }
     fun setCanvasBgHex(hex: String) = viewModelScope.launch { prefsManager.setCanvasBgHex(hex) }
     fun setAppTheme(themeId: String) = viewModelScope.launch { prefsManager.setAppTheme(themeId) }
+    fun setRamProfile(profileId: String) = viewModelScope.launch {
+        prefsManager.setRamProfile(profileId)
+        AdaptiveMemoryManager.setOverride(getApplication(), profileId)
+        emitToast("RAM profile: ${if (profileId == "auto") "Auto" else profileId.uppercase()}")
+    }
     fun setDefaultExport(fmt: String, scale: Int) = viewModelScope.launch { prefsManager.setDefaultExport(fmt, scale) }
     fun saveAiConfig(
         mode: String,
@@ -1236,6 +1247,103 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         doc.copy(versions = doc.versions.filterNot { it.id == snapId })
     }
 
+    // ---- Vector Pen / Pencil & Boolean Engine ----
+    fun commitVectorNode(node: DesignNode) {
+        mutateDocument { doc ->
+            doc.updateActivePage { page ->
+                page.copy(
+                    nodes = page.nodes + (node.id to node),
+                    rootIds = page.rootIds + node.id
+                )
+            }
+        }
+        _uiState.value = _uiState.value.copy(selectedIds = setOf(node.id))
+        emitToast("Added ${node.name}")
+    }
+
+    fun applyBooleanOp(opType: BooleanOpType) {
+        val ids = _uiState.value.selectedIds.toList()
+        if (ids.size < 2) {
+            emitToast("Select 2+ shapes for ${opType.label}")
+            return
+        }
+        val doc = _uiState.value.document
+        val page = doc.activePage
+        val resultNode = VectorEngine.applyBooleanOperation(page, ids, opType)
+        if (resultNode == null) {
+            emitToast("${opType.label} failed on selected shapes")
+            return
+        }
+        mutateDocument { d ->
+            d.updateActivePage { p ->
+                val nodes = p.nodes.toMutableMap()
+                ids.forEach { oldId ->
+                    val old = nodes.remove(oldId)
+                    old?.parentId?.let { pid ->
+                        nodes[pid]?.let { parent ->
+                            nodes[pid] = parent.copy(childrenIds = parent.childrenIds.filterNot { it == oldId })
+                        }
+                    }
+                }
+                nodes[resultNode.id] = resultNode
+                val newRoots = p.rootIds.filterNot { it in ids }.toMutableList()
+                val pid = resultNode.parentId
+                if (pid != null) {
+                    nodes[pid]?.let { parent ->
+                        nodes[pid] = parent.copy(childrenIds = parent.childrenIds + resultNode.id)
+                    }
+                } else {
+                    newRoots.add(resultNode.id)
+                }
+                p.copy(nodes = nodes, rootIds = newRoots)
+            }
+        }
+        _uiState.value = _uiState.value.copy(selectedIds = setOf(resultNode.id))
+        emitToast("Applied ${opType.label}")
+    }
+
+    // ---- Figma-Style Variables & Modes ----
+    fun updateVariableCollections(collections: List<VariableCollection>) {
+        mutateDocument { doc ->
+            doc.copy(designSystem = doc.designSystem.copy(variableCollections = collections))
+        }
+    }
+
+    fun applyVariableToSelected(variable: DesignVariable, modeValue: String) {
+        if (_uiState.value.selectedIds.isEmpty()) {
+            emitToast("Select a layer first")
+            return
+        }
+        updateSelectedNode { node ->
+            when (variable.type) {
+                VariableType.COLOR -> {
+                    if (node.type == NodeType.TEXT && node.textStyle != null) {
+                        node.copy(textStyle = node.textStyle.copy(colorHex = modeValue))
+                    } else {
+                        node.copy(fill = node.fill.copy(type = FillType.SOLID, colorHex = modeValue))
+                    }
+                }
+                VariableType.NUMBER -> {
+                    val num = modeValue.toFloatOrNull() ?: 12f
+                    val lowName = variable.name.lowercase()
+                    when {
+                        "gap" in lowName || "space" in lowName -> node.copy(autoLayout = node.autoLayout.copy(spacing = num.coerceIn(0f, 120f)))
+                        "pad" in lowName -> node.copy(autoLayout = node.autoLayout.copy(padding = com.example.core.model.PaddingValuesData.all(num.coerceIn(0f, 120f))))
+                        "font" in lowName || "text" in lowName -> node.copy(textStyle = node.textStyle?.copy(fontSize = num.coerceIn(8f, 96f)))
+                        else -> node.copy(cornerRadius = CornerRadius.all(num.coerceIn(0f, 120f)))
+                    }
+                }
+                VariableType.STRING -> {
+                    node.copy(textStyle = (node.textStyle ?: TextStyleData(node.name)).copy(content = modeValue))
+                }
+                VariableType.BOOLEAN -> {
+                    node.copy(visible = modeValue.equals("true", true))
+                }
+            }
+        }
+        emitToast("Applied ${variable.name} = $modeValue")
+    }
+
     // ---- Export ----
     fun exportSelectedOrAll(context: Context, format: ExportImageFormat, scale: Int, transparentBg: Boolean, allFrames: Boolean) {
         viewModelScope.launch {
@@ -1249,6 +1357,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
             if (targetFrame == null) {
                 emitToast("No frame available to export")
+                return@launch
+            }
+            if (allFrames && format == ExportImageFormat.PDF) {
+                runCatching {
+                    val file = ExportEngine.exportAllFramesPdf(context, doc, transparentBg)
+                    ExportEngine.shareFile(context, file, format.mimeType, "Export ${doc.name} PDF")
+                    emitToast("Exported ${file.name}")
+                }.onFailure {
+                    emitToast("PDF export failed: ${it.message}")
+                }
                 return@launch
             }
             val effectiveFmt = if (allFrames && format in listOf(ExportImageFormat.PNG, ExportImageFormat.JPG, ExportImageFormat.WEBP)) ExportImageFormat.ZIP else format

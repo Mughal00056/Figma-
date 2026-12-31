@@ -321,6 +321,7 @@ fun PropertiesPanel(
                                         FillType.SOLID -> "Solid"
                                         FillType.LINEAR_GRADIENT -> "Linear"
                                         FillType.RADIAL_GRADIENT -> "Radial"
+                                        FillType.ANGULAR_GRADIENT -> "Angular"
                                     },
                                     selected = node.fill.type == ft,
                                     onClick = { onUpdateNode { it.copy(fill = it.fill.copy(type = ft)) } }
@@ -341,7 +342,7 @@ fun PropertiesPanel(
                                 extraHexes = tokenHexes,
                                 onSelectHex = { hex -> onUpdateNode { it.copy(fill = it.fill.copy(colorHex = hex)) } }
                             )
-                        } else if (node.fill.type == FillType.LINEAR_GRADIENT || node.fill.type == FillType.RADIAL_GRADIENT) {
+                        } else if (node.fill.type == FillType.LINEAR_GRADIENT || node.fill.type == FillType.RADIAL_GRADIENT || node.fill.type == FillType.ANGULAR_GRADIENT) {
                             Text("Start Color", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                             ColorPaletteRow(node.fill.gradientStartHex, { hex -> onUpdateNode { it.copy(fill = it.fill.copy(gradientStartHex = hex)) } }, tokenHexes)
                             Spacer(Modifier.height(6.dp))
@@ -667,6 +668,20 @@ fun PropertiesPanel(
                                     onUpdateNode { it.copy(autoLayout = it.autoLayout.copy(heightSizing = sm)) }
                                 }, Modifier.weight(1f))
                             }
+                        }
+                        if (al.mode == LayoutMode.HORIZONTAL) {
+                            Spacer(Modifier.height(6.dp))
+                            TogglePropertyRow("Wrap Items (Multi-row)", al.wrap) { wrap ->
+                                onUpdateNode { it.copy(autoLayout = it.autoLayout.copy(wrap = wrap)) }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        SectionHeader("Min / Max Bounds (0 = off)")
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            NumberInputBox("MinW", al.minWidth, { v -> onUpdateNode { it.copy(autoLayout = it.autoLayout.copy(minWidth = v.coerceAtLeast(0f))) } }, Modifier.weight(1f))
+                            NumberInputBox("MaxW", al.maxWidth, { v -> onUpdateNode { it.copy(autoLayout = it.autoLayout.copy(maxWidth = v.coerceAtLeast(0f))) } }, Modifier.weight(1f))
+                            NumberInputBox("MinH", al.minHeight, { v -> onUpdateNode { it.copy(autoLayout = it.autoLayout.copy(minHeight = v.coerceAtLeast(0f))) } }, Modifier.weight(1f))
+                            NumberInputBox("MaxH", al.maxHeight, { v -> onUpdateNode { it.copy(autoLayout = it.autoLayout.copy(maxHeight = v.coerceAtLeast(0f))) } }, Modifier.weight(1f))
                         }
                     }
 

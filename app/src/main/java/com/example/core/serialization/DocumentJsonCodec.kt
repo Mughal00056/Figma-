@@ -35,7 +35,11 @@ import com.example.core.model.TextDecorationMode
 import com.example.core.model.TextStyleData
 import com.example.core.model.TransitionType
 import com.example.core.model.TypographyToken
+import com.example.core.model.DesignVariable
+import com.example.core.model.VariableCollection
+import com.example.core.model.VariableType
 import com.example.core.model.VerticalConstraint
+import com.example.core.model.defaultVariableCollections
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -282,6 +286,7 @@ object DocumentJsonCodec {
             clipContent = o.optBoolean("clipContent", false),
             scrollable = o.optBoolean("scrollable", false),
             isOverlay = o.optBoolean("isOverlay", false),
+            isSection = o.optBoolean("isSection", false),
             fill = o.optJSONObject("fill")?.let(::decodeFill) ?: FillStyle(),
             stroke = o.optJSONObject("stroke")?.let(::decodeStroke) ?: StrokeStyle(),
             shadow = o.optJSONObject("shadow")?.let(::decodeShadow) ?: ShadowStyle(),
@@ -419,6 +424,11 @@ object DocumentJsonCodec {
         put("crossAxisAlign", a.crossAxisAlign.name)
         put("widthSizing", a.widthSizing.name)
         put("heightSizing", a.heightSizing.name)
+        put("wrap", a.wrap)
+        put("minWidth", a.minWidth.toDouble())
+        put("maxWidth", a.maxWidth.toDouble())
+        put("minHeight", a.minHeight.toDouble())
+        put("maxHeight", a.maxHeight.toDouble())
     }
 
     private fun decodeAutoLayout(o: JSONObject) = AutoLayoutConfig(
@@ -428,7 +438,12 @@ object DocumentJsonCodec {
         mainAxisAlign = o.optEnum("mainAxisAlign", MainAxisAlign.START),
         crossAxisAlign = o.optEnum("crossAxisAlign", CrossAxisAlign.START),
         widthSizing = o.optEnum("widthSizing", SizingMode.FIXED),
-        heightSizing = o.optEnum("heightSizing", SizingMode.FIXED)
+        heightSizing = o.optEnum("heightSizing", SizingMode.FIXED),
+        wrap = o.optBoolean("wrap", false),
+        minWidth = o.optDouble("minWidth", 0.0).toFloat(),
+        maxWidth = o.optDouble("maxWidth", 0.0).toFloat(),
+        minHeight = o.optDouble("minHeight", 0.0).toFloat(),
+        maxHeight = o.optDouble("maxHeight", 0.0).toFloat()
     )
 
     private fun encodeTextStyle(t: TextStyleData) = JSONObject().apply {
@@ -451,6 +466,7 @@ object DocumentJsonCodec {
         put("shadowColorHex", t.shadowColorHex)
         put("shadowBlur", t.shadowBlur.toDouble())
         put("shadowOffsetY", t.shadowOffsetY.toDouble())
+        put("paragraphSpacing", t.paragraphSpacing.toDouble())
     }
 
     private fun decodeTextStyle(o: JSONObject) = TextStyleData(
@@ -472,7 +488,8 @@ object DocumentJsonCodec {
         shadowEnabled = o.optBoolean("shadowEnabled", false),
         shadowColorHex = o.optString("shadowColorHex", "#000000"),
         shadowBlur = o.optDouble("shadowBlur", 6.0).toFloat(),
-        shadowOffsetY = o.optDouble("shadowOffsetY", 2.0).toFloat()
+        shadowOffsetY = o.optDouble("shadowOffsetY", 2.0).toFloat(),
+        paragraphSpacing = o.optDouble("paragraphSpacing", 0.0).toFloat()
     )
 
     private fun encodeInteraction(i: PrototypeInteraction) = JSONObject().apply {
@@ -566,6 +583,29 @@ object DocumentJsonCodec {
                 })
             }
         })
+        put("variableCollections", JSONArray().apply {
+            ds.variableCollections.forEach { col ->
+                put(JSONObject().apply {
+                    put("id", col.id)
+                    put("name", col.name)
+                    put("modes", JSONArray(col.modes))
+                    put("activeMode", col.activeMode)
+                    put("variables", JSONArray().apply {
+                        col.variables.forEach { v ->
+                            put(JSONObject().apply {
+                                put("id", v.id)
+                                put("name", v.name)
+                                put("type", v.type.name)
+                                put("description", v.description)
+                                val vals = JSONObject()
+                                v.valuesByMode.forEach { (k, valStr) -> vals.put(k, valStr) }
+                                put("valuesByMode", vals)
+                            })
+                        }
+                    })
+                })
+            }
+        })
     }
 
     private fun decodeDesignSystem(o: JSONObject): DesignSystem {
@@ -600,10 +640,53 @@ object DocumentJsonCodec {
                 add(SpacingToken(so.optString("id"), so.optString("name"), so.optDouble("value", 8.0).toFloat()))
             }
         }
+        val vColArr = o.optJSONArray("variableCollections") ?: JSONArray()
+        val varCols = buildList {
+            for (i in 0 until vColArr.length()) {
+                val co = vColArr.getJSONObject(i)
+                val modes = co.optJSONArray("modes").toStringList().ifEmpty { listOf("Dark", "Light") }
+                val activeMode = co.optString("activeMode", modes.first())
+                val varsArr = co.optJSONArray("variables") ?: JSONArray()
+                val vars = buildList {
+                    for (j in 0 until varsArr.length()) {
+                        val vo = varsArr.getJSONObject(j)
+                        val vmObj = vo.optJSONObject("valuesByMode")
+                        val map = buildMap<String, String> {
+                            if (vmObj != null) {
+                                val keys = vmObj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    put(k, vmObj.optString(k, ""))
+                                }
+                            }
+                        }
+                        add(
+                            DesignVariable(
+                                id = vo.optString("id"),
+                                name = vo.optString("name", "variable"),
+                                type = vo.optEnum("type", VariableType.COLOR),
+                                valuesByMode = map.ifEmpty { mapOf(modes.first() to "#8B5CF6") },
+                                description = vo.optString("description", "")
+                            )
+                        )
+                    }
+                }
+                add(
+                    VariableCollection(
+                        id = co.optString("id"),
+                        name = co.optString("name", "Collection"),
+                        modes = modes,
+                        activeMode = if (activeMode in modes) activeMode else modes.first(),
+                        variables = vars
+                    )
+                )
+            }
+        }
         return DesignSystem(
             colorTokens = colors.ifEmpty { DesignSystem().colorTokens },
             typographyTokens = typos.ifEmpty { DesignSystem().typographyTokens },
-            spacingTokens = spaces.ifEmpty { DesignSystem().spacingTokens }
+            spacingTokens = spaces.ifEmpty { DesignSystem().spacingTokens },
+            variableCollections = varCols.ifEmpty { defaultVariableCollections() }
         )
     }
 

@@ -85,8 +85,11 @@ import com.example.core_ui.GlassTextField
 import com.example.core_ui.LabeledSlider
 import com.example.core_ui.SectionHeader
 import com.example.core_ui.StatusPill
+import com.example.filemanager.BitmapMemoryCache
 import com.example.filemanager.EditorPreferences
 import com.example.filemanager.StudioFileManager
+import com.example.memory_manager.AdaptiveMemoryManager
+import com.example.memory_manager.RamTier
 import com.example.ui.theme.AccentAmber
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentEmerald
@@ -128,6 +131,7 @@ fun SettingsScreen(
     onSetGridStyle: (String) -> Unit,
     onSetCanvasBg: (String) -> Unit,
     onSetDefaultExport: (String, Int) -> Unit,
+    onSetRamProfile: (String) -> Unit = {},
     onClearCache: () -> Unit,
     onResetAll: () -> Unit,
     onToast: (String) -> Unit
@@ -763,7 +767,7 @@ fun SettingsScreen(
                                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     SectionHeader("Default Export Format")
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        items(listOf("PNG", "JPG", "WEBP", "SVG", "JSON", "ZIP")) { fmt ->
+                                        items(listOf("PNG", "JPG", "WEBP", "SVG", "PDF", "JSON", "ZIP")) { fmt ->
                                             GlassChip(fmt, preferences.defaultExportFormat == fmt, { onSetDefaultExport(fmt, preferences.defaultExportScale) }, accent = palette.primary)
                                         }
                                     }
@@ -791,6 +795,47 @@ fun SettingsScreen(
                                     }
                                     Spacer(Modifier.height(4.dp))
                                     Text("PixelForge Studio v1.2 · Multi-Theme Glass Engine · 8 Code Targets", style = MaterialTheme.typography.bodySmall, color = palette.textMuted)
+                                }
+                            }
+                        }
+
+                        item {
+                            val memSnap = remember(preferences.ramProfile) {
+                                AdaptiveMemoryManager.refresh(context, BitmapMemoryCache.usedKb())
+                            }
+                            GlassContainer(shape = RoundedCornerShape(20.dp), tint = palette.panelGlass, borderColor = palette.border) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        SectionHeader("Adaptive RAM Engine")
+                                        StatusPill(memSnap.activeTier.shortTag, AccentCyan)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        StatBox("Total RAM", "${String.format("%.1f", memSnap.totalRamMb / 1024f)}G", palette.primaryBright, Modifier.weight(1f))
+                                        StatBox("Free RAM", "${String.format("%.1f", memSnap.availableRamMb / 1024f)}G", AccentEmerald, Modifier.weight(1f))
+                                        StatBox("Cache", "${memSnap.cacheUsagePercent}%", AccentAmber, Modifier.weight(1f))
+                                    }
+                                    Text(
+                                        "${memSnap.activeTier.description} Preview cap: ${memSnap.activeTier.previewMaxDim}px · Cache limit: ${memSnap.cacheLimitKb / 1024}MB.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textMuted
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        item {
+                                            GlassChip("Auto", preferences.ramProfile == "auto", { onSetRamProfile("auto") }, accent = palette.primary)
+                                        }
+                                        items(RamTier.entries) { tier ->
+                                            GlassChip(
+                                                tier.shortTag,
+                                                preferences.ramProfile == tier.id,
+                                                { onSetRamProfile(tier.id) },
+                                                accent = palette.primary
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

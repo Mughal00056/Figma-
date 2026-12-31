@@ -16,6 +16,7 @@ import com.example.codegenerator.CodePreviewScreen
 import com.example.editor.AppScreen
 import com.example.editor.EditorScreen
 import com.example.editor.EditorViewModel
+import com.example.memory_manager.AdaptiveMemoryManager
 import com.example.projects.ProjectsHubScreen
 import com.example.prototype.PrototypePlayerScreen
 import com.example.settings.SettingsScreen
@@ -25,8 +26,14 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: EditorViewModel by viewModels()
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        AdaptiveMemoryManager.onTrimMemory(applicationContext, level)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AdaptiveMemoryManager.initialize(applicationContext)
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
@@ -34,6 +41,10 @@ class MainActivity : ComponentActivity() {
             val projects by viewModel.projects.collectAsStateWithLifecycle()
             val assets by viewModel.assets.collectAsStateWithLifecycle()
             val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+
+            LaunchedEffect(prefs.ramProfile) {
+                AdaptiveMemoryManager.setOverride(context.applicationContext, prefs.ramProfile)
+            }
 
             PixelForgeTheme(themeId = prefs.appTheme) {
                 LaunchedEffect(Unit) {
@@ -82,6 +93,7 @@ class MainActivity : ComponentActivity() {
                             onSetGridStyle = viewModel::setGridStyle,
                             onSetCanvasBg = viewModel::setCanvasBgHex,
                             onSetDefaultExport = viewModel::setDefaultExport,
+                            onSetRamProfile = viewModel::setRamProfile,
                             onClearCache = viewModel::clearBitmapCache,
                             onResetAll = viewModel::resetAllPreferences,
                             onToast = viewModel::emitToast

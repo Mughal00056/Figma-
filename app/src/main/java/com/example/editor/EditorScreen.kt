@@ -37,13 +37,16 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GridOn
@@ -119,6 +122,8 @@ import com.example.ui.theme.SurfaceChip
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.variables.VariablesPanel
+import com.example.vector_engine.BooleanOpType
 import kotlin.math.roundToInt
 
 @Composable
@@ -228,6 +233,7 @@ fun EditorScreen(
                             ) {
                                 item { GlassChip("Layers", landscapeLeftTab == 0, { landscapeLeftTab = 0 }) }
                                 item { GlassChip("Insert", landscapeLeftTab == 1, { landscapeLeftTab = 1 }) }
+                                item { GlassChip("Vars", landscapeLeftTab == 5, { landscapeLeftTab = 5 }) }
                                 item { GlassChip("Assets", landscapeLeftTab == 2, { landscapeLeftTab = 2 }) }
                                 item { GlassChip("AI", landscapeLeftTab == 3, { landscapeLeftTab = 3 }) }
                                 item { GlassChip("Review", landscapeLeftTab == 4, { landscapeLeftTab = 4 }) }
@@ -300,6 +306,12 @@ fun EditorScreen(
                                         onApplyPaletteTokens = vm::applyPaletteTokens,
                                         onFixContrast = vm::fixNodeContrast
                                     )
+                                    5 -> VariablesPanel(
+                                        document = uiState.document,
+                                        hasSelection = uiState.selectedIds.isNotEmpty(),
+                                        onUpdateCollections = vm::updateVariableCollections,
+                                        onApplyVariableToSelected = vm::applyVariableToSelected
+                                    )
                                     else -> StudioCollaborationPanel(
                                         document = uiState.document,
                                         selectedNode = selectedNode,
@@ -347,7 +359,8 @@ fun EditorScreen(
                             onCanvasCreateAt = { x, y -> vm.createNodeAt(x, y) },
                             onAddGuide = vm::addGuide,
                             onDropCommentAt = { x, y -> pendingCommentPos = x to y; pendingCommentText = "" },
-                            onClickCommentPin = { landscapeLeftTab = 4 }
+                            onClickCommentPin = { landscapeLeftTab = 4 },
+                            onCommitVectorNode = vm::commitVectorNode
                         )
                         FloatingCanvasHud(
                             zoom = uiState.zoom,
@@ -407,6 +420,7 @@ fun EditorScreen(
                 onAddGuide = vm::addGuide,
                 onDropCommentAt = { x, y -> pendingCommentPos = x to y; pendingCommentText = "" },
                 onClickCommentPin = { vm.setDrawer(StudioDrawer.REVIEW) },
+                onCommitVectorNode = vm::commitVectorNode,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -500,6 +514,28 @@ fun EditorScreen(
                 }
             }
 
+            // Floating Boolean Operations bar when 2+ shapes are selected
+            if (uiState.selectedIds.size >= 2 && uiState.activeDrawer == StudioDrawer.NONE) {
+                GlassContainer(
+                    shape = RoundedCornerShape(18.dp),
+                    elevated = true,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 86.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BooleanOpType.entries.forEach { op ->
+                            GlassChip(op.label, false, { vm.applyBooleanOp(op) }, accent = AccentCyan)
+                        }
+                    }
+                }
+            }
+
             // Floating Glass Bottom Toolbar
             GlassContainer(
                 shape = RoundedCornerShape(22.dp),
@@ -531,6 +567,18 @@ fun EditorScreen(
                         }
                     }
                     item {
+                        ToolbarTabButton(Icons.Default.Draw, "Pen", uiState.activeTool == EditorTool.PEN) {
+                            vm.setTool(if (uiState.activeTool == EditorTool.PEN) EditorTool.SELECT else EditorTool.PEN)
+                            vm.setDrawer(StudioDrawer.NONE)
+                        }
+                    }
+                    item {
+                        ToolbarTabButton(Icons.Default.Brush, "Pencil", uiState.activeTool == EditorTool.PENCIL) {
+                            vm.setTool(if (uiState.activeTool == EditorTool.PENCIL) EditorTool.SELECT else EditorTool.PENCIL)
+                            vm.setDrawer(StudioDrawer.NONE)
+                        }
+                    }
+                    item {
                         ToolbarTabButton(Icons.Default.AddBox, "Insert", uiState.activeDrawer == StudioDrawer.COMPONENTS) {
                             vm.setDrawer(StudioDrawer.COMPONENTS)
                         }
@@ -549,6 +597,11 @@ fun EditorScreen(
                     item {
                         ToolbarTabButton(Icons.Default.Tune, "Inspect", uiState.activeDrawer == StudioDrawer.PROPERTIES) {
                             vm.setDrawer(StudioDrawer.PROPERTIES)
+                        }
+                    }
+                    item {
+                        ToolbarTabButton(Icons.Default.DataObject, "Vars", uiState.activeDrawer == StudioDrawer.VARIABLES) {
+                            vm.setDrawer(StudioDrawer.VARIABLES)
                         }
                     }
                     item {
@@ -658,6 +711,13 @@ fun EditorScreen(
                             onCreateComponentFromSelected = vm::createComponentFromSelected,
                             onAddColorToken = vm::addColorToken,
                             onAddSpacingToken = vm::addSpacingToken,
+                            onClose = { vm.setDrawer(StudioDrawer.NONE) }
+                        )
+                        StudioDrawer.VARIABLES -> VariablesPanel(
+                            document = uiState.document,
+                            hasSelection = uiState.selectedIds.isNotEmpty(),
+                            onUpdateCollections = vm::updateVariableCollections,
+                            onApplyVariableToSelected = vm::applyVariableToSelected,
                             onClose = { vm.setDrawer(StudioDrawer.NONE) }
                         )
                         StudioDrawer.ASSETS -> AssetsPanel(
@@ -864,6 +924,8 @@ private fun FloatingCanvasHud(
             GlassIconButton(Icons.Default.NearMe, "Select tool", { onToolChange(EditorTool.SELECT) }, selected = activeTool == EditorTool.SELECT)
             GlassIconButton(Icons.Default.PanTool, "Pan tool", { onToolChange(EditorTool.HAND) }, selected = activeTool == EditorTool.HAND)
             GlassIconButton(Icons.Default.CropFree, "Frame tool", { onToolChange(EditorTool.FRAME) }, selected = activeTool == EditorTool.FRAME)
+            GlassIconButton(Icons.Default.Draw, "Pen vector tool", { onToolChange(EditorTool.PEN) }, selected = activeTool == EditorTool.PEN)
+            GlassIconButton(Icons.Default.Brush, "Pencil sketch tool", { onToolChange(EditorTool.PENCIL) }, selected = activeTool == EditorTool.PENCIL)
             GlassIconButton(Icons.AutoMirrored.Filled.Comment, "Comment pin tool", {
                 onToolChange(if (activeTool == EditorTool.COMMENT) EditorTool.SELECT else EditorTool.COMMENT)
             }, selected = activeTool == EditorTool.COMMENT)
@@ -1038,11 +1100,13 @@ private fun ExportOptionsDialog(
                         GlassChip(fmt.label, format == fmt, { format = fmt })
                     }
                 }
-                if (format in listOf(ExportImageFormat.PNG, ExportImageFormat.JPG, ExportImageFormat.WEBP)) {
-                    SectionHeader("Resolution Scale")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(1, 2, 3).forEach { s ->
-                            GlassChip("${s}x", scale == s, { scale = s }, Modifier.weight(1f))
+                if (format in listOf(ExportImageFormat.PNG, ExportImageFormat.JPG, ExportImageFormat.WEBP, ExportImageFormat.PDF)) {
+                    if (format != ExportImageFormat.PDF) {
+                        SectionHeader("Resolution Scale")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(1, 2, 3).forEach { s ->
+                                GlassChip("${s}x", scale == s, { scale = s }, Modifier.weight(1f))
+                            }
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1050,7 +1114,7 @@ private fun ExportOptionsDialog(
                         Switch(checked = transparentBg, onCheckedChange = { transparentBg = it }, colors = SwitchDefaults.colors(checkedTrackColor = AccentViolet))
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Export All Frames (ZIP)", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        Text(if (format == ExportImageFormat.PDF) "Export All Frames (Multi-page PDF)" else "Export All Frames (ZIP)", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                         Switch(checked = allFrames, onCheckedChange = { allFrames = it }, colors = SwitchDefaults.colors(checkedTrackColor = AccentViolet))
                     }
                 }

@@ -28,7 +28,7 @@ enum class NodeType(val label: String, val isContainer: Boolean = false) {
     COMPONENT_INSTANCE("Instance", true)
 }
 
-enum class FillType { NONE, SOLID, LINEAR_GRADIENT, RADIAL_GRADIENT }
+enum class FillType { NONE, SOLID, LINEAR_GRADIENT, RADIAL_GRADIENT, ANGULAR_GRADIENT }
 
 enum class StrokeAlign { INSIDE, CENTER, OUTSIDE }
 
@@ -90,6 +90,8 @@ enum class EditorTool(val label: String) {
     TEXT("Text"),
     BUTTON("Button"),
     IMAGE("Image"),
+    PEN("Pen"),
+    PENCIL("Pencil"),
     PROTOTYPE("Proto"),
     COMMENT("Comment")
 }
@@ -110,6 +112,7 @@ enum class ExportImageFormat(val label: String, val extension: String, val mimeT
     JPG("JPG", "jpg", "image/jpeg"),
     WEBP("WebP", "webp", "image/webp"),
     SVG("SVG", "svg", "image/svg+xml"),
+    PDF("PDF", "pdf", "application/pdf"),
     JSON("PixelForge JSON", "pfs.json", "application/json"),
     ZIP("Project ZIP", "zip", "application/zip")
 }
@@ -180,7 +183,12 @@ data class AutoLayoutConfig(
     val mainAxisAlign: MainAxisAlign = MainAxisAlign.START,
     val crossAxisAlign: CrossAxisAlign = CrossAxisAlign.START,
     val widthSizing: SizingMode = SizingMode.FIXED,
-    val heightSizing: SizingMode = SizingMode.FIXED
+    val heightSizing: SizingMode = SizingMode.FIXED,
+    val wrap: Boolean = false,
+    val minWidth: Float = 0f,
+    val maxWidth: Float = 0f,
+    val minHeight: Float = 0f,
+    val maxHeight: Float = 0f
 )
 
 data class ConstraintsConfig(
@@ -207,7 +215,8 @@ data class TextStyleData(
     val shadowEnabled: Boolean = false,
     val shadowColorHex: String = "#000000",
     val shadowBlur: Float = 6f,
-    val shadowOffsetY: Float = 2f
+    val shadowOffsetY: Float = 2f,
+    val paragraphSpacing: Float = 0f
 )
 
 data class PrototypeInteraction(
@@ -247,6 +256,7 @@ data class DesignNode(
     val clipContent: Boolean = false,
     val scrollable: Boolean = false,
     val isOverlay: Boolean = false,
+    val isSection: Boolean = false,
     val fill: FillStyle = FillStyle(),
     val stroke: StrokeStyle = StrokeStyle(),
     val shadow: ShadowStyle = ShadowStyle(),
@@ -347,10 +357,37 @@ data class ComponentDef(
     )
 )
 
+enum class VariableType(val label: String) {
+    COLOR("Color"),
+    NUMBER("Number"),
+    STRING("String"),
+    BOOLEAN("Boolean")
+}
+
+data class DesignVariable(
+    val id: String = newId("var"),
+    val name: String,
+    val type: VariableType,
+    val valuesByMode: Map<String, String> = mapOf("Dark" to "#8B5CF6", "Light" to "#6D28D9"),
+    val description: String = ""
+) {
+    fun valueForMode(mode: String): String =
+        valuesByMode[mode] ?: valuesByMode.values.firstOrNull().orEmpty()
+}
+
+data class VariableCollection(
+    val id: String = newId("vcol"),
+    val name: String,
+    val modes: List<String> = listOf("Dark", "Light"),
+    val activeMode: String = "Dark",
+    val variables: List<DesignVariable> = emptyList()
+)
+
 data class DesignSystem(
     val colorTokens: List<ColorToken> = defaultColorTokens(),
     val typographyTokens: List<TypographyToken> = defaultTypographyTokens(),
-    val spacingTokens: List<SpacingToken> = defaultSpacingTokens()
+    val spacingTokens: List<SpacingToken> = defaultSpacingTokens(),
+    val variableCollections: List<VariableCollection> = defaultVariableCollections()
 )
 
 data class DesignDocument(
@@ -423,4 +460,71 @@ fun defaultSpacingTokens() = listOf(
     SpacingToken("spc_lg", "LG", 16f),
     SpacingToken("spc_xl", "XL", 24f),
     SpacingToken("spc_2xl", "2XL", 32f)
+)
+
+fun defaultVariableCollections() = listOf(
+    VariableCollection(
+        id = "vcol_brand",
+        name = "Theme Tokens",
+        modes = listOf("Dark", "Light"),
+        activeMode = "Dark",
+        variables = listOf(
+            DesignVariable(
+                id = "var_surface",
+                name = "surface/canvas",
+                type = VariableType.COLOR,
+                valuesByMode = mapOf("Dark" to "#0E0E14", "Light" to "#F4F6FB"),
+                description = "Primary screen background"
+            ),
+            DesignVariable(
+                id = "var_card",
+                name = "surface/card",
+                type = VariableType.COLOR,
+                valuesByMode = mapOf("Dark" to "#1A1A26", "Light" to "#FFFFFF"),
+                description = "Elevated container fill"
+            ),
+            DesignVariable(
+                id = "var_accent",
+                name = "brand/primary",
+                type = VariableType.COLOR,
+                valuesByMode = mapOf("Dark" to "#8B5CF6", "Light" to "#6D28D9"),
+                description = "Interactive accent"
+            ),
+            DesignVariable(
+                id = "var_ink",
+                name = "text/primary",
+                type = VariableType.COLOR,
+                valuesByMode = mapOf("Dark" to "#F8FAFC", "Light" to "#0F172A"),
+                description = "High-contrast body ink"
+            ),
+            DesignVariable(
+                id = "var_radius",
+                name = "shape/radius_card",
+                type = VariableType.NUMBER,
+                valuesByMode = mapOf("Dark" to "20", "Light" to "14"),
+                description = "Default card corner radius"
+            ),
+            DesignVariable(
+                id = "var_gap",
+                name = "layout/gap_md",
+                type = VariableType.NUMBER,
+                valuesByMode = mapOf("Dark" to "12", "Light" to "16"),
+                description = "Standard Auto Layout gap"
+            ),
+            DesignVariable(
+                id = "var_cta",
+                name = "copy/primary_cta",
+                type = VariableType.STRING,
+                valuesByMode = mapOf("Dark" to "Get Started", "Light" to "Continue"),
+                description = "Primary button label"
+            ),
+            DesignVariable(
+                id = "var_show_badge",
+                name = "flags/show_badge",
+                type = VariableType.BOOLEAN,
+                valuesByMode = mapOf("Dark" to "true", "Light" to "false"),
+                description = "Toggle layer visibility"
+            )
+        )
+    )
 )

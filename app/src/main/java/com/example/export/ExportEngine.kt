@@ -6,12 +6,18 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
 import android.os.Build
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.core.content.FileProvider
 import com.example.codegenerator.CodeGeneratorEngine
 import com.example.codegenerator.GeneratedFile
@@ -103,6 +109,24 @@ object ExportEngine {
                             Shader.TileMode.CLAMP
                         )
                     }
+                    FillType.RADIAL_GRADIENT -> {
+                        shader = RadialGradient(
+                            node.width / 2f, node.height / 2f,
+                            maxOf(node.width, node.height) * 0.65f,
+                            parseAndroidColor(node.fill.gradientStartHex, Color.MAGENTA),
+                            parseAndroidColor(node.fill.gradientEndHex, Color.DKGRAY),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    FillType.ANGULAR_GRADIENT -> {
+                        val c1 = parseAndroidColor(node.fill.gradientStartHex, Color.MAGENTA)
+                        val c2 = parseAndroidColor(node.fill.gradientEndHex, Color.CYAN)
+                        shader = SweepGradient(
+                            node.width / 2f, node.height / 2f,
+                            intArrayOf(c1, c2, c1),
+                            null
+                        )
+                    }
                     else -> color = parseAndroidColor(node.fill.gradientStartHex, Color.MAGENTA)
                 }
             }
@@ -114,7 +138,9 @@ object ExportEngine {
                     parseAndroidColor(node.shadow.colorHex, Color.BLACK)
                 )
             }
-            canvas.drawRoundRect(rect, r, r, fillPaint)
+            if (node.type != NodeType.SVG) {
+                canvas.drawRoundRect(rect, r, r, fillPaint)
+            }
         }
 
         when (node.type) {
@@ -159,11 +185,45 @@ object ExportEngine {
                     canvas.drawText(ts.content, x, y, tp)
                 }
             }
+            NodeType.SVG -> {
+                if (node.svgPathData.isNotBlank()) {
+                    val parsed = runCatching {
+                        PathParser().parsePathString(node.svgPathData).toPath().asAndroidPath()
+                    }.getOrNull()
+                    if (parsed != null) {
+                        val b = RectF()
+                        parsed.computeBounds(b, true)
+                        val sx = if (b.width() > 0.1f) node.width / b.width() else 1f
+                        val sy = if (b.height() > 0.1f) node.height / b.height() else 1f
+                        val m = Matrix().apply {
+                            postTranslate(-b.left, -b.top)
+                            postScale(sx, sy)
+                        }
+                        parsed.transform(m)
+                        if (node.fill.type != FillType.NONE) {
+                            val vp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                style = Paint.Style.FILL
+                                alpha = (node.opacity * node.fill.opacity * 255).roundToInt().coerceIn(0, 255)
+                                color = parseAndroidColor(node.fill.colorHex, Color.CYAN)
+                            }
+                            canvas.drawPath(parsed, vp)
+                        }
+                        if (node.stroke.enabled) {
+                            val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                style = Paint.Style.STROKE
+                                strokeWidth = node.stroke.width.coerceAtLeast(1f)
+                                color = parseAndroidColor(node.stroke.colorHex, Color.WHITE)
+                            }
+                            canvas.drawPath(parsed, sp)
+                        }
+                    }
+                }
+            }
             else -> Unit
         }
 
         // Stroke
-        if (node.stroke.enabled && node.type != NodeType.LINE) {
+        if (node.stroke.enabled && node.type != NodeType.LINE && node.type != NodeType.SVG) {
             val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = node.stroke.width
@@ -263,6 +323,9 @@ object ExportEngine {
             ExportImageFormat.SVG -> {
                 file.writeText(generateSvg(document.activePage, frame, transparentBg))
             }
+            ExportImageFormat.PDF -> {
+                exportPdfToFile(context, document.activePage, listOf(frame), transparentBg, file)
+            }
             ExportImageFormat.JSON -> {
                 file.writeText(DocumentJsonCodec.encode(document, pretty = true))
             }
@@ -271,6 +334,42 @@ object ExportEngine {
             }
         }
         file
+    }
+
+    suspend fun exportAllFramesPdf(
+        context: Context,
+        document: DesignDocument,
+        transparentBg: Boolean
+    ): File = withContext(Dispatchers.IO) {
+        val dir = StudioFileManager.exportsDir(context)
+        val safeName = document.name.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "design" }
+        val file = File(dir, "${safeName}_all_frames.pdf")
+        val frames = document.activePage.rootIds.mapNotNull { document.activePage.nodes[it] }
+        exportPdfToFile(context, document.activePage, frames, transparentBg, file)
+        file
+    }
+
+    private fun exportPdfToFile(
+        context: Context,
+        page: DesignPage,
+        frames: List<DesignNode>,
+        transparentBg: Boolean,
+        target: File
+    ) {
+        val pdf = PdfDocument()
+        try {
+            frames.forEachIndexed { idx, frame ->
+                val pw = frame.width.roundToInt().coerceIn(72, 4096)
+                val ph = frame.height.roundToInt().coerceIn(72, 4096)
+                val info = PdfDocument.PageInfo.Builder(pw, ph, idx + 1).create()
+                val pdfPage = pdf.startPage(info)
+                drawNode(context, pdfPage.canvas, frame, page, isRoot = true, transparentBg = transparentBg)
+                pdf.finishPage(pdfPage)
+            }
+            FileOutputStream(target).use { pdf.writeTo(it) }
+        } finally {
+            pdf.close()
+        }
     }
 
     suspend fun exportCodeZip(

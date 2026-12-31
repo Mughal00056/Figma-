@@ -110,6 +110,14 @@ fun buildFillBrush(fill: FillStyle, width: Float, height: Float): Brush? {
                 radius = maxOf(width, height) * 0.65f
             )
         }
+        FillType.ANGULAR_GRADIENT -> {
+            val c1 = parseHexColor(fill.gradientStartHex, AccentViolet).copy(alpha = alpha)
+            val c2 = parseHexColor(fill.gradientEndHex, Color(0xFF38BDF8)).copy(alpha = alpha)
+            Brush.sweepGradient(
+                colors = listOf(c1, c2, c1),
+                center = Offset(width * 0.5f, height * 0.5f)
+            )
+        }
     }
 }
 
